@@ -7,16 +7,19 @@ import { scanReceipt } from './scan.js';
 import { isComplete, isUnreadable } from './parse.js';
 import * as calendar from './calendar.js';
 import { emptyCanvases, scanViewer } from './viewer.js';
+import { stayUpdated } from './update.js';
 
 const root = document.getElementById('app');
 let account = null;
 let receiptUrl = null;
 let answer = null; // from Google, waiting for the account to open
+let idle = false; // on the home screen with nothing being picked, so a reload loses nothing
 let viewing = null; // end date of the pay period on screen, or null for the current one
 const BACKUP_REMINDER = 4; // changes since the last backup
 
 function show(...content) {
   if (receiptUrl) { URL.revokeObjectURL(receiptUrl); receiptUrl = null; }
+  idle = false;
   emptyCanvases(root);
   root.replaceChildren(...content.flat(Infinity).filter(Boolean));
   window.scrollTo(0, 0);
@@ -269,6 +272,7 @@ function homeScreen() {
         link(account.schedule ? 'Update calendar' : 'Connect calendar', calendar.connect),
       account.unsaved >= BACKUP_REMINDER && backupButton('link'))),
   about());
+  idle = true;
 }
 
 // Google Calendar ------------------------------------------------------------
@@ -664,4 +668,10 @@ function begin() {
   }
 }
 
+// Choosing a photo can leave the site and come back, which must not reload it.
+document.addEventListener('click', event => {
+  if (event.target.matches('input[type=file]')) idle = false;
+}, true);
+
 begin();
+stayUpdated(() => idle);
