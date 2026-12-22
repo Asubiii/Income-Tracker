@@ -6,6 +6,7 @@ import {
 import { scanReceipt } from './scan.js';
 import { isComplete, isUnreadable } from './parse.js';
 import * as calendar from './calendar.js';
+import { emptyCanvases, scanViewer } from './viewer.js';
 
 const root = document.getElementById('app');
 let account = null;
@@ -16,6 +17,7 @@ const BACKUP_REMINDER = 4; // changes since the last backup
 
 function show(...content) {
   if (receiptUrl) { URL.revokeObjectURL(receiptUrl); receiptUrl = null; }
+  emptyCanvases(root);
   root.replaceChildren(...content.flat(Infinity).filter(Boolean));
   window.scrollTo(0, 0);
   const heading = root.querySelector('h1');
@@ -328,13 +330,17 @@ function unreadableScreen(scan) {
 
 async function scanScreen(file) {
   const status = el('p', { role: 'status' }, 'Opening your photo');
+  const viewer = scanViewer();
   let cancelled = false;
   show(
     bar('Reading receipt', 'Cancel', () => { cancelled = true; homeScreen(); }),
-    status,
-    el('div', { className: 'progress' }));
+    viewer.node,
+    status);
   try {
-    const scan = withSchedule(await scanReceipt(file, text => { status.textContent = text; }));
+    const scan = withSchedule(await scanReceipt(file, (text, picture = {}) => {
+      status.textContent = text;
+      if (!cancelled) viewer.show(picture);
+    }));
     if (cancelled) return;
     if (isUnreadable(scan)) unreadableScreen(scan);
     else shiftScreen({}, scan);
@@ -355,10 +361,11 @@ function withSchedule(scan) {
 async function importScreen(files) {
   const title = el('p', { role: 'status' });
   const status = el('p', { className: 'small' }, 'Opening your photos');
+  const viewer = scanViewer();
   let cancelled = false;
   show(
     bar('Reading receipts', 'Cancel', () => { cancelled = true; homeScreen(); }),
-    title, el('div', { className: 'progress' }), status);
+    title, viewer.node, status);
   // Keeps the screen on, since a locked phone stops reading. Not every browser can.
   const awake = await navigator.wakeLock?.request('screen').catch(() => null);
   const items = [];
@@ -366,7 +373,10 @@ async function importScreen(files) {
     if (cancelled) break;
     title.textContent = `Receipt ${i + 1} of ${files.length}`;
     try {
-      items.push({ scan: withSchedule(await scanReceipt(file, text => { status.textContent = text; })) });
+      items.push({ scan: withSchedule(await scanReceipt(file, (text, picture = {}) => {
+        status.textContent = text;
+        if (!cancelled) viewer.show(picture);
+      })) });
     } catch (error) {
       console.error(error);
       items.push({ problem: error.message });

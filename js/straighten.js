@@ -9,7 +9,14 @@ export function straighten({ data, width, height }) {
   const paper = findPaper(gray, width, height);
   const flat = unwarp(gray, width, height, paper || wholePhoto(width, height));
   evenLight(flat);
-  return { ...levelLines(flat), foundPaper: Boolean(paper) };
+  return { ...levelLines(flat), outline: paper && outlineOf(paper, width, height) };
+}
+
+// Points down the paper's right edge and back up its left, as parts of the photo.
+function outlineOf({ step, top, bottom, leftAt, rightAt }, width, height) {
+  const rows = Array.from({ length: 25 }, (_, i) => Math.round(top + ((bottom - top) * i) / 24));
+  const point = edge => y => [Math.min(1, (edge[y] * step) / width), Math.min(1, ((y + 0.5) * step) / height)];
+  return [...rows.map(point(rightAt)), ...rows.reverse().map(point(leftAt))];
 }
 
 function toGray(rgba, count) {

@@ -123,7 +123,33 @@ details[open] > summary { margin-bottom: 8px; }
 details.card { display: block; }
 details img { display: block; width: 100%; }
 
+/* Scanning a receipt. Only transforms and opacity move, so it stays smooth while reading. */
+.viewer { position: relative; overflow: hidden; justify-self: center; border-radius: 4px; background: var(--card); }
+.layer { position: absolute; inset: 0; transform-origin: 0 0; transition: transform 1100ms cubic-bezier(0.4, 0, 0.2, 1); }
+.layer > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.layer path { vector-effect: non-scaling-stroke; animation: appear 600ms ease-out; }
+.shade { fill: var(--page); fill-rule: evenodd; fill-opacity: 0.7; }
+.edge { fill: none; stroke: var(--red); stroke-width: 2; stroke-linejoin: round; }
+.clean { position: absolute; top: 0; left: 0; width: 100%; opacity: 0; filter: brightness(0.9); transition: opacity 700ms ease-in-out; }
+.clear .clean { opacity: 1; }
+.beam {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--red);
+  box-shadow: 0 0 10px var(--red);
+  opacity: 0.7;
+  animation: sweep 2.8s ease-in-out infinite alternate;
+}
+@keyframes sweep { to { transform: translateY(var(--height)); } }
+@keyframes appear { from { opacity: 0; } }
+
 .progress { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .progress::after { content: ""; display: block; width: 35%; height: 100%; background: var(--red); animation: slide 1.4s ease-in-out infinite alternate; }
 @keyframes slide { to { transform: translateX(186%); } }
-@media (prefers-reduced-motion: reduce) { .progress::after { width: 100%; animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .progress::after { width: 100%; animation: none; }
+  .beam { display: none; }
+  .layer, .clean { transition: none; }
+  .layer path { animation: none; }
+}

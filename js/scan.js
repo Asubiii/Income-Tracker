@@ -77,8 +77,9 @@ async function loadPixels(file) {
     const height = Math.round(image.naturalHeight * shrink);
     const canvas = await draw(width, height, context => context.drawImage(image, 0, 0, width, height));
     const pixels = canvas.getContext('2d').getImageData(0, 0, width, height);
+    const preview = await resize(canvas, Math.min(700, width));
     release(canvas);
-    return pixels;
+    return { pixels, preview };
   } finally {
     image.src = '';
     URL.revokeObjectURL(url);
@@ -102,13 +103,20 @@ function resize(source, width) {
   });
 }
 
+// "onProgress" gets a line of text and, along the way, small pictures to show with it:
+// { photo } and then { clean, outline }. The screen showing them empties them afterwards.
 export async function scanReceipt(file, onProgress) {
   onProgress('Finding the receipt');
   const loading = freshReader();
   loading.catch(() => {}); // reported by the await below
-  const photo = await loadPixels(file);
-  await pause(30);
-  const flat = await toCanvas(straighten(photo));
+  const { pixels, preview } = await loadPixels(file);
+  onProgress('Finding the receipt', { photo: preview });
+  await pause(60); // lets the photo appear before the heavy work
+  const straight = straighten(pixels);
+  const flat = await toCanvas(straight);
+  if (straight.outline) {
+    onProgress('Finding the receipt', { clean: await resize(flat, 700), outline: straight.outline });
+  }
 
   onProgress('Getting ready. The first time takes longer.');
   let worker;
