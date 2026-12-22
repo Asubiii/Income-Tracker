@@ -213,8 +213,18 @@ function details(period) {
       line('Total earned', dollars(sums.total)),
       line('Cash tips, already paid', dollars(-sums.cashTips)),
       line('Social Security, 6.2%', dollars(-sums.socialSecurity)),
-      line('Medicare, 1.45%', dollars(-sums.medicare))),
-    small(`Uses ${dollars(HOURLY_WAGE)} an hour and a ${TIP_OUT_PERCENT}% tip-out. Income tax isn’t taken out.`));
+      line('Medicare, 1.45%', dollars(-sums.medicare))));
+}
+
+// The fine print. It sits below the first screenful, so it's only seen by scrolling down.
+function about() {
+  const part = (title, text) => [el('h3', {}, title), small(text)];
+  return el('footer', { className: 'about' },
+    el('h2', {}, 'About'),
+    part('Receipt photos', CAMERA_TIP),
+    part('Shift total', `Card tips, gratuity and cash tips, minus a ${TIP_OUT_PERCENT}% tip-out on total net sales, plus ${dollars(HOURLY_WAGE)} an hour. Training shifts are hours times training pay.`),
+    part('Paycheck', 'An estimate: your shift totals, minus cash tips you already have, Social Security (6.2%) and Medicare (1.45%). Income tax isn’t taken out.'),
+    part('Pay periods', 'Two weeks ending on a Sunday, paid the following Friday.'));
 }
 
 const STAGES = { current: 'Current paycheck', upcoming: 'Upcoming paycheck', past: 'Past paycheck' };
@@ -228,7 +238,7 @@ function homeScreen() {
     type: 'button', className: 'arrow', 'aria-label': label, disabled: !periods[index + step],
     onclick: () => { viewing = periods[index + step].end; homeScreen(); },
   }, symbol);
-  show(
+  show(el('div', { className: 'screen' },
     bar('Tip Tracker', 'Settings', settingsScreen),
     card(
       el('div', { className: 'period' },
@@ -243,26 +253,28 @@ function homeScreen() {
     photoPicker('Choose receipt photo'),
     el('div', { className: 'links' },
       link('Type it in', () => shiftScreen({})),
-      account.unsaved >= BACKUP_REMINDER && backupButton('link')));
+      account.unsaved >= BACKUP_REMINDER && backupButton('link'))),
+  about());
 }
 
 // Scanning -------------------------------------------------------------------
 
 // Websites can't remove "Take Photo" from an iPhone's photo menu, and what it takes is
-// too soft to read. So the page says to use the Camera app.
-const CAMERA_TIP = 'Take it in your Camera app first. “Take Photo” here comes out blurry.';
+// too soft to read. So the About section and the "too blurry" screen say to use the Camera app.
+const CAMERA_TIP = 'Take the photo in your Camera app, then choose it here. “Take Photo” on this site comes out blurry.';
 
 function photoPicker(label) {
   const picker = el('input', { type: 'file', accept: 'image/*', className: 'hidden', onchange: () => {
     if (picker.files[0]) scanScreen(picker.files[0]);
   } });
-  return el('div', { className: 'photo' }, el('label', { className: 'main' }, picker, label), small(CAMERA_TIP));
+  return el('label', { className: 'main' }, picker, label);
 }
 
 function unreadableScreen(scan) {
   show(
     bar('Photo too blurry', 'Cancel', homeScreen),
     el('p', {}, 'Lay the receipt flat in good light and get all of it in the picture.'),
+    el('p', {}, CAMERA_TIP),
     photoPicker('Choose another photo'),
     link('Type it in', () => shiftScreen({}, scan)));
 }
@@ -361,12 +373,8 @@ function shiftScreen(shift, scan, message) {
     trainingWage.hidden = !training.checked;
     const s = read();
     if (problemWith(s)) { total.replaceChildren(); return; }
-    const pay = shiftPay(s);
-    const wage = dollars(s.kind === 'training' ? s.wage : HOURLY_WAGE);
     total.replaceChildren(
-      el('span', { className: 'line' }, el('strong', {}, 'Shift total'), el('strong', {}, dollars(pay.total))),
-      el('span', { className: 'small' }, s.kind === 'training' ? `${s.hours} hours at ${wage}`
-        : `${dollars(pay.tips)} tips − ${dollars(pay.tipOut)} tip-out (${TIP_OUT_PERCENT}%) + ${dollars(pay.wages)} wages (${wage}/hr)`));
+      el('span', { className: 'line' }, el('strong', {}, 'Shift total'), el('strong', {}, dollars(shiftPay(s).total))));
   }
   const fillHours = () => {
     const hours = hoursBetween(inputs.start.value, inputs.end.value);
