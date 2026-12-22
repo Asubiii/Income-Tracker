@@ -5,8 +5,8 @@ check the numbers, and see an estimated paycheck for each pay period.
 
 - Everyone makes their own account with a username and a 4-digit code.
 - Receipt photos are read on the phone. They are never uploaded or saved.
-- Until a database is connected, the site runs in preview mode and saves only in the
-  browser it is opened in.
+- Shifts are saved only in the browser they were entered in. There is no server, and
+  nobody else gets a copy.
 
 ## How the estimate works
 
@@ -20,39 +20,22 @@ check the numbers, and see an estimated paycheck for each pay period.
 Each person enters their own wage and tip-out. A saved shift keeps the rates it was saved
 with, so a raise doesn't change old shifts.
 
-## Put it online
+## Keeping your shifts
 
-1. **Database.** Make a free project at [supabase.com](https://supabase.com). Open the SQL
-   editor, paste in all of `database/setup.sql`, and run it.
-2. **Connect it.** Copy the project URL and the *publishable* key from the project's Connect
-   window into `config.js`. Never put the secret key there.
-3. **Website.** Make this repository public, then open Settings > Pages and deploy from the
-   `main` branch, root folder. Free GitHub accounts can only publish Pages from public
-   repositories.
+- **iPhone:** open the site in Safari, tap Share, then Add to Home Screen, and use it from
+  there *before* making an account. Safari can erase a website's saved data after a week
+  without a visit, and the Home Screen version keeps its data separately.
+- **Backups:** Settings > Save a backup makes a file. Load it on another phone to move
+  everything over. The file isn't encrypted, so share it with care.
+- **Forgotten code:** nobody can reset it. Make a new account from a backup.
+- The code stops a casual look. It doesn't encrypt anything, so keep the phone locked.
 
-## Running it
+## Hosting
 
-- **Forgotten code:** in the SQL editor, run
-  `select app.reset_pin('their_username', '4826');` with a new code, and tell them to change
-  it in Settings.
-- **Pausing:** Supabase pauses free projects after about a week with little use. Open the
-  Supabase dashboard and resume it. Nothing is lost.
+GitHub Pages: Settings > Pages > Deploy from a branch, `main`, `/ (root)`. There is nothing
+to build.
 
-## What protects the data
-
-The key in `config.js` is public. It can only call the functions in `setup.sql`, which
-check the person's session and return only their own rows. Codes are stored hashed. Five
-wrong codes lock an account for 15 minutes, and the wait doubles each time after that, up
-to a day.
-
-A 4-digit code is still weaker than a password, and anyone who can open the Supabase
-project can see the saved amounts. Keep that login private and turn on two-factor
-sign-in for it.
-
-## Tests
-
-- `npm test` checks the pay rules and the receipt reading.
-- `sh test/database.sh` checks the sign-in and privacy rules on a local Postgres.
+`npm test` checks the pay rules, the receipt reading and the saved accounts.
 
 Receipt reading uses [Tesseract.js](https://github.com/naptha/tesseract.js) (Apache 2.0),
 included in `vendor/`.

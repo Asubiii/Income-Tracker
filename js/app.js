@@ -1,4 +1,4 @@
-import * as api from './api.js';
+import * as store from './store.js';
 import { el, dollars, toCents, shortDate, dayDate, clock } from './dom.js';
 import { today, hoursBetween, shiftPay, paycheck, groupByPeriod } from './pay.js';
 import { scanReceipt } from './scan.js';
@@ -6,12 +6,11 @@ import { scanReceipt } from './scan.js';
 const root = document.getElementById('app');
 let account = null;
 let receiptUrl = null;
+const BACKUP_REMINDER = 4; // changes since the last backup
 
 function show(...content) {
   if (receiptUrl) { URL.revokeObjectURL(receiptUrl); receiptUrl = null; }
-  const notice = api.isPreview && el('p', { className: 'preview' },
-    'Preview. Everything stays in this browser until the database is connected, so don’t rely on it yet.');
-  root.replaceChildren(...[notice, ...content].flat().filter(Boolean));
+  root.replaceChildren(...content.flat().filter(Boolean));
   window.scrollTo(0, 0);
   const heading = root.querySelector('h1');
   if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
@@ -30,7 +29,7 @@ function submitting(form, work) {
     try {
       await work();
     } catch (error) {
-      if (error instanceof api.SignedOut) return expired();
+      if (error instanceof store.SignedOut) return expired();
       problem.textContent = error.message;
     } finally {
       button.disabled = false;
@@ -49,38 +48,47 @@ const pinInput = autocomplete => el('input', {
 });
 
 function expired() {
-  api.forgetSession();
+  store.signOut();
   account = null;
   signInScreen('You’ve been signed out. Sign in again.');
 }
 
-async function refresh() {
-  account = await api.load();
+function refresh() {
+  account = store.load();
 }
 
 // Sign in and sign up --------------------------------------------------------
 
 function signInScreen(message) {
-  const username = el('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false });
+  const username = el('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, value: store.lastUser() });
   const pin = pinInput('current-password');
   const form = el('form', {},
     field('Username', username),
     field('4-digit code', pin),
     el('button', { type: 'submit', className: 'main' }, 'Sign in'));
   submitting(form, async () => {
-    await api.signIn(username.value, pin.value);
-    await open();
+    store.signIn(username.value, pin.value);
+    open();
   });
   show(
     el('header', { className: 'intro' },
       el('h1', {}, 'Tip Tracker'),
       el('p', {}, message || 'Snap your shift receipt and see what your next paycheck should be.')),
     el('section', { className: 'slip' }, form),
-    el('button', { className: 'quiet', onclick: signUpScreen }, 'First time here? Create an account'));
+    el('button', { className: 'quiet', onclick: () => signUpScreen() }, 'First time here? Create an account'),
+    backupPicker('Moving from another phone? Load a backup', signUpScreen));
 }
 
-function signUpScreen() {
-  const username = el('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, maxLength: 20 });
+// iPhones clear a website's saved data after a week without a visit, but not for
+// sites added to the Home Screen. Those also keep their data apart from Safari's.
+function needsHomeScreen() {
+  const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return isApple && !navigator.standalone;
+}
+
+function signUpScreen(backup) {
+  const username = el('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: false, maxLength: 20, value: backup ? backup.username : '' });
   const pin = pinInput('new-password');
   const again = pinInput('new-password');
   const form = el('form', {},
@@ -90,15 +98,79 @@ function signUpScreen() {
     el('button', { type: 'submit', className: 'main' }, 'Create account'));
   submitting(form, async () => {
     if (pin.value !== again.value) throw new Error('The two codes don’t match.');
-    await api.signUp(username.value, pin.value);
-    await open();
+    store.signUp(username.value, pin.value, backup);
+    open();
   });
   show(
-    el('header', { className: 'intro' }, el('h1', {}, 'Create your account')),
+    el('header', { className: 'intro' }, el('h1', {}, 'Create your account'),
+      backup && el('p', {}, `Your backup has ${count(backup.shifts.length)}. Pick a code for this phone.`)),
+    needsHomeScreen() && el('section', { className: 'notice' },
+      el('h2', {}, 'On an iPhone, do this first'),
+      el('p', {}, 'Tap Share, then Add to Home Screen, and open Tip Tracker from there. Otherwise your iPhone can erase your shifts if you don’t open the site for a week.')),
     el('section', { className: 'slip' }, form),
-    el('p', { className: 'note' },
-      'Your username, pay rates and shift amounts are saved so you can sign in from any phone. Receipt photos are read on your phone and never saved. Other people can’t see your shifts, but whoever runs this site’s database can.'),
+    el('section', { className: 'facts' },
+      el('h2', {}, 'Good to know'),
+      el('ul', {},
+        el('li', {}, 'Your shifts are saved only in this browser on this phone. Nobody else gets a copy.'),
+        el('li', {}, 'Clearing your browser data or losing this phone erases them, so save a backup now and then.'),
+        el('li', {}, 'Nobody can look up or reset a forgotten code. You can start again from a backup.'),
+        el('li', {}, 'The code keeps nosy friends out. It isn’t strong protection, so keep your phone locked.'))),
     el('button', { className: 'quiet', onclick: () => signInScreen() }, 'I already have an account'));
+}
+
+// Backups --------------------------------------------------------------------
+
+const count = n => (n === 1 ? '1 shift' : `${n} shifts`);
+
+function backupPicker(label, onLoaded) {
+  const problem = el('p', { className: 'problem', role: 'alert' });
+  const picker = el('input', { type: 'file', accept: '.json,application/json', className: 'hidden', onchange: async () => {
+    const [file] = picker.files;
+    if (!file) return;
+    problem.textContent = '';
+    try {
+      onLoaded(store.readBackup(await file.text()));
+    } catch (error) {
+      if (error instanceof store.SignedOut) { expired(); return; }
+      problem.textContent = error.message;
+    }
+    picker.value = '';
+  } });
+  return el('div', {}, el('label', { className: 'quiet button' }, picker, label), problem);
+}
+
+// Phones get the share sheet, which offers Files, email and so on. Others download.
+async function saveBackup() {
+  const file = new File([store.makeBackup(account)], `tip-tracker-${account.username}-${today()}.json`,
+    { type: 'application/json' });
+  if (navigator.maxTouchPoints > 0 && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+    } catch (error) {
+      if (error.name === 'AbortError') return false;
+      throw new Error('Your phone couldn’t share the backup. Try again.');
+    }
+  } else {
+    const link = el('a', { href: URL.createObjectURL(file), download: file.name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+  store.markBackedUp();
+  refresh();
+  return true;
+}
+
+function backupButton(className) {
+  const status = el('p', { role: 'status' });
+  const button = el('button', { className, onclick: async () => {
+    try {
+      if (await saveBackup()) status.textContent = 'Backup saved. Keep the file somewhere other than this phone.';
+    } catch (error) {
+      if (error instanceof store.SignedOut) { expired(); return; }
+      status.textContent = error.message;
+    }
+  } }, 'Save a backup');
+  return [button, status];
 }
 
 // Rates ----------------------------------------------------------------------
@@ -115,8 +187,8 @@ function ratesForm(after) {
     const percent = Number(tipOut.value.replace('%', '').trim() || NaN);
     if (cents === null || cents > 100000) throw new Error('Enter your hourly wage as a dollar amount.');
     if (!(percent >= 0 && percent <= 100)) throw new Error('Enter the tip-out as a percent from 0 to 100.');
-    await api.saveRates(cents, percent);
-    await refresh();
+    store.saveRates(cents, percent);
+    refresh();
     after();
   });
 }
@@ -172,6 +244,9 @@ function homeScreen() {
       el('button', { className: 'quiet', onclick: settingsScreen }, account.username)),
     el('label', { className: 'main button' }, picker, 'Add a receipt photo'),
     el('button', { className: 'quiet', onclick: () => shiftScreen({}) }, 'Type a shift in instead'),
+    account.unsaved >= BACKUP_REMINDER && el('section', { className: 'notice' },
+      el('p', {}, 'You have changes that aren’t backed up. If you lose this phone, they’re gone.'),
+      backupButton('quiet')),
     upcoming.map(p => periodSlip('Upcoming paycheck', p)),
     periodSlip('Current pay period', current, 'No shifts yet. Add your first receipt and the estimate starts here.'),
     past.length > 0 && el('section', { className: 'past' },
@@ -317,8 +392,8 @@ function shiftScreen(shift, scan, message) {
       repeatAllowed = true;
       throw new Error(`You already have a shift on ${dayDate(s.date)}. If this is a second one, tap save again.`);
     }
-    await api.saveShift(s);
-    await refresh();
+    store.saveShift(s);
+    refresh();
     homeScreen();
   });
 
@@ -327,11 +402,11 @@ function shiftScreen(shift, scan, message) {
     if (!removing) { removing = true; remove.textContent = 'Tap again to delete this shift'; return; }
     remove.disabled = true;
     try {
-      await api.deleteShift(shift.id);
-      await refresh();
+      store.deleteShift(shift.id);
+      refresh();
       homeScreen();
     } catch (error) {
-      if (error instanceof api.SignedOut) { expired(); return; }
+      if (error instanceof store.SignedOut) { expired(); return; }
       remove.disabled = false;
       remove.textContent = error.message;
     }
@@ -368,17 +443,17 @@ function settingsScreen() {
     field('Current code', oldPin), field('New 4-digit code', newPin),
     el('button', { type: 'submit', className: 'main' }, 'Change code'));
   submitting(pinForm, async () => {
-    await api.changePin(oldPin.value, newPin.value);
-    pinForm.replaceChildren(el('p', { role: 'status' }, 'Your code is changed. Other phones are signed out.'));
+    store.changePin(oldPin.value, newPin.value);
+    pinForm.replaceChildren(el('p', { role: 'status' }, 'Your code is changed.'));
   });
 
   const deletePin = pinInput('current-password');
   const deleteForm = el('form', {},
-    el('p', {}, 'This erases your account and every shift in it. It can’t be undone.'),
+    el('p', {}, 'This erases your account and every shift in it from this phone. It can’t be undone.'),
     field('Your code', deletePin),
     el('button', { type: 'submit', className: 'main' }, 'Delete my account'));
   submitting(deleteForm, async () => {
-    await api.deleteAccount(deletePin.value);
+    store.deleteAccount(deletePin.value);
     account = null;
     signInScreen('Your account and shifts are deleted.');
   });
@@ -388,10 +463,18 @@ function settingsScreen() {
       el('button', { className: 'quiet', onclick: homeScreen }, 'Back')),
     el('section', { className: 'slip' }, el('h2', {}, 'Pay rates'),
       el('p', { className: 'note' }, 'New rates apply to shifts you add from now on.'), ratesForm(homeScreen)),
+    el('section', { className: 'slip' }, el('h2', {}, 'Backup'),
+      el('p', { className: 'note' }, 'Your shifts are only on this phone. A backup file lets you move them to another one. Anyone who has the file can read it.'),
+      backupButton('main'),
+      backupPicker('Load a backup into this account', backup => {
+        store.mergeBackup(backup);
+        refresh();
+        homeScreen();
+      })),
     el('details', {}, el('summary', {}, 'Change my code'), pinForm),
     el('details', {}, el('summary', {}, 'Delete my account'), deleteForm),
-    el('button', { className: 'quiet', onclick: async () => {
-      await api.signOut().catch(() => {});
+    el('button', { className: 'quiet', onclick: () => {
+      store.signOut();
       account = null;
       signInScreen('You’re signed out.');
     } }, 'Sign out'));
@@ -399,21 +482,19 @@ function settingsScreen() {
 
 // Start ----------------------------------------------------------------------
 
-async function open() {
-  await refresh();
+function open() {
+  refresh();
   if (account.wage === null || account.tipOutPercent === null) ratesScreen();
   else homeScreen();
 }
 
-async function begin() {
-  if (!api.isSignedIn()) return signInScreen();
-  show(el('p', { role: 'status', className: 'loading' }, 'Loading your shifts'));
+function begin() {
+  if (!store.isSignedIn()) return signInScreen();
   try {
-    await open();
+    open();
   } catch (error) {
-    if (error instanceof api.SignedOut) return expired();
-    show(el('p', { role: 'alert' }, error.message),
-      el('button', { className: 'main', onclick: begin }, 'Try again'));
+    if (error instanceof store.SignedOut) return expired();
+    show(el('h1', {}, 'Tip Tracker'), el('p', { role: 'alert' }, error.message));
   }
 }
 
