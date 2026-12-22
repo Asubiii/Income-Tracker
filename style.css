@@ -1,32 +1,17 @@
 /* One font, four text sizes (14, 17, 22, 40) and one spacing scale (4, 8, 16, 24). */
 :root {
-  color-scheme: light dark;
-  --page: #dfe5e6;
-  --card: #ffffff;
-  --ink: #1b2224;
-  --soft: #566165;
-  --line: #b9c3c5;
-  --red: #a8261c;
-  --on-red: #ffffff;
-  --green: #1f6e3f;
-  --on-green: #ffffff;
-  --mark: #fff0b8;
-  --on-mark: #5c4300;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #14191b;
-    --card: #20282b;
-    --ink: #edf1f1;
-    --soft: #a3afb2;
-    --line: #465256;
-    --red: #f0806f;
-    --on-red: #26100c;
-    --green: #6cc48d;
-    --on-green: #0c2415;
-    --mark: #453810;
-    --on-mark: #ffe28a;
-  }
+  color-scheme: dark;
+  --page: #101415;
+  --card: #283236;
+  --ink: #edf1f1;
+  --soft: #a3afb2;
+  --line: #465256;
+  --red: #f0806f; /* red text */
+  --red-fill: #bf3a2f;
+  --green-fill: #27794a;
+  --on-fill: #ffffff;
+  --mark: #453810;
+  --on-mark: #ffe28a;
 }
 
 * { box-sizing: border-box; margin: 0; }
@@ -69,7 +54,7 @@ section.card {
 /* Buttons: one filled style and one text style. */
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .main, .link { display: grid; place-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
-.main { width: 100%; min-height: 48px; border-radius: 4px; background: var(--red); color: var(--on-red); }
+.main { width: 100%; min-height: 48px; border-radius: 4px; background: var(--red-fill); color: var(--on-fill); }
 .main:disabled { opacity: 0.6; }
 .link { color: var(--red); }
 :focus-visible, .main:focus-within, .link:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -116,8 +101,8 @@ input:not([type=checkbox], [type=file]) {
 }
 .mark { font-size: 14px; }
 .mark:empty { display: none; }
-.saved { background: var(--green); color: var(--on-green); }
-.empty { background: var(--red); color: var(--on-red); }
+.saved { background: var(--green-fill); color: var(--on-fill); }
+.empty { background: var(--red-fill); color: var(--on-fill); }
 .ahead { color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* Lists and folded sections */
