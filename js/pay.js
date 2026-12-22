@@ -52,6 +52,17 @@ export function periodFor(date) {
   };
 }
 
+// Every day of a period, Monday first, with the shifts saved for it. A day without a
+// shift is only "empty" once it is over.
+export function periodDays(period, now) {
+  return Array.from({ length: PERIOD_DAYS }, (_, i) => {
+    const date = toDate(toDay(period.start) + i);
+    const shifts = period.shifts.filter(s => s.date === date);
+    const state = shifts.length ? 'saved' : date < now ? 'empty' : 'ahead';
+    return { date, shifts, state };
+  });
+}
+
 export function paycheck(shifts) {
   const sum = pick => shifts.reduce((total, shift) => total + pick(shift), 0);
   const total = sum(s => shiftPay(s).total);

@@ -4,6 +4,8 @@ A phone-friendly website for servers. Take a photo of a "Shift Review Summary" r
 check the numbers, and see an estimated paycheck for each pay period.
 
 - Everyone makes their own account with a username and a 4-digit code.
+- Take the photo in the phone's Camera app and pick it from the photo library. On iPhones,
+  "Take Photo" inside a website gives a softer picture that often can't be read.
 - Receipt photos are read on the phone. They are never uploaded or saved.
 - Shifts are saved only in the browser they were entered in. There is no server, and
   nobody else gets a copy.

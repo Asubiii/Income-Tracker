@@ -1,9 +1,10 @@
 import * as store from './store.js';
 import { el, dollars, toCents, shortDate, dayDate, clock } from './dom.js';
 import {
-  HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, groupByPeriod,
+  HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, groupByPeriod, periodDays,
 } from './pay.js';
 import { scanReceipt } from './scan.js';
+import { isUnreadable } from './parse.js';
 
 const root = document.getElementById('app');
 let account = null;
@@ -181,12 +182,35 @@ function line(label, value, className) {
   return el('div', { className: `line ${className || ''}` }, el('dt', {}, label), el('dd', {}, value));
 }
 
+// Two rows of seven days: green when a shift is saved, red when a past day has none.
+function calendar(period) {
+  const says = { saved: 'shift saved', empty: 'no shift saved', ahead: 'not over yet' };
+  const marks = { saved: '\u2713', empty: '\u2715', ahead: '' };
+  return el('div', { className: 'calendar' },
+    el('div', { className: 'days' },
+      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(name =>
+        el('span', { className: 'weekday', 'aria-hidden': 'true' }, name)),
+      periodDays(period, today()).map(({ date, shifts, state }) => {
+        const content = [
+          el('span', {}, String(Number(date.slice(8)))),
+          el('span', { className: 'mark' }, marks[state]),
+        ];
+        const label = { className: `day ${state}`, 'aria-label': `${dayDate(date)}, ${says[state]}` };
+        return date > today() ? el('span', { ...label, role: 'img' }, content)
+          : el('button', { ...label, onclick: () => shiftScreen(shifts[0] || { date }) }, content);
+      })),
+    el('p', { className: 'key note' },
+      el('span', { className: 'saved' }, '\u2713'), ' Shift saved ',
+      el('span', { className: 'empty' }, '\u2715'), ' No shift saved'));
+}
+
 function periodSlip(title, period, emptyText) {
   const sums = paycheck(period.shifts);
   return el('section', { className: 'slip' },
     el('h2', {}, title),
     el('p', { className: 'dates' },
       `${shortDate(period.start)} to ${shortDate(period.end)}, paid ${dayDate(period.payday)}`),
+    calendar(period),
     period.shifts.length ? [
       el('p', { className: 'total' }, dollars(sums.paycheck)),
       el('dl', {},
@@ -209,14 +233,12 @@ function shiftList(shifts) {
 
 function homeScreen() {
   const { current, upcoming, past } = groupByPeriod(account.shifts, today());
-  const picker = el('input', { type: 'file', accept: 'image/*', className: 'hidden', onchange: () => {
-    if (picker.files[0]) scanScreen(picker.files[0]);
-  } });
   show(
     el('header', { className: 'bar' },
       el('h1', {}, 'Tip Tracker'),
       el('button', { className: 'quiet', onclick: settingsScreen }, account.username)),
-    el('label', { className: 'main button' }, picker, 'Add a receipt photo'),
+    photoPicker('Choose a receipt photo'),
+    el('p', { className: 'note' }, CAMERA_TIP),
     el('button', { className: 'quiet', onclick: () => shiftScreen({}) }, 'Type a shift in instead'),
     account.unsaved >= BACKUP_REMINDER && el('section', { className: 'notice' },
       el('p', {}, 'You have changes that aren’t backed up. If you lose this phone, they’re gone.'),
@@ -228,12 +250,35 @@ function homeScreen() {
       past.map(p => el('details', {},
         el('summary', {}, el('span', {}, `Paid ${shortDate(p.payday)}, ${p.payday.slice(0, 4)}`),
           el('span', { className: 'amount' }, dollars(paycheck(p.shifts).paycheck))),
-        shiftList(p.shifts)))),
+        calendar(p), shiftList(p.shifts)))),
     el('p', { className: 'note' },
       `These are estimates, using ${dollars(HOURLY_WAGE)} an hour and a tip-out of ${TIP_OUT_PERCENT}% of your net sales. They leave out federal and state income tax and anything else your employer takes out. This site isn’t made by or connected to KPOT.`));
 }
 
 // Scanning -------------------------------------------------------------------
+
+// Websites can't remove "Take Photo" from an iPhone's photo menu, and what it takes is
+// too soft to read. So the page says to use the Camera app.
+const CAMERA_TIP = 'Take the picture with your Camera app first, then pick it from your photo library. ' +
+  'Skip “Take Photo” if your phone offers it, because those come out too blurry to read.';
+
+function photoPicker(label) {
+  const picker = el('input', { type: 'file', accept: 'image/*', className: 'hidden', onchange: () => {
+    if (picker.files[0]) scanScreen(picker.files[0]);
+  } });
+  return el('label', { className: 'main button' }, picker, label);
+}
+
+function unreadableScreen(scan) {
+  show(
+    el('header', { className: 'intro' },
+      el('h1', {}, 'That photo is too blurry to read'),
+      el('p', {}, CAMERA_TIP),
+      el('p', {}, 'Lay the receipt flat in good light and get all of it in the picture.')),
+    photoPicker('Choose another photo'),
+    el('button', { className: 'quiet', onclick: () => shiftScreen({}, scan) }, 'Fill in the numbers myself'),
+    el('button', { className: 'quiet', onclick: homeScreen }, 'Go back'));
+}
 
 async function scanScreen(file) {
   const status = el('p', { role: 'status' }, 'Opening your photo');
@@ -244,7 +289,9 @@ async function scanScreen(file) {
     el('button', { className: 'quiet', onclick: () => { cancelled = true; homeScreen(); } }, 'Cancel'));
   try {
     const scan = await scanReceipt(file, text => { status.textContent = text; });
-    if (!cancelled) shiftScreen({}, scan);
+    if (cancelled) return;
+    if (isUnreadable(scan)) unreadableScreen(scan);
+    else shiftScreen({}, scan);
   } catch (error) {
     if (cancelled) return;
     console.error(error);

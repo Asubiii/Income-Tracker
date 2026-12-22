@@ -49,8 +49,14 @@ test('reads a clear receipt and counts gratuity as card tips', () => {
 });
 
 test('no cash section means no cash tips', () => {
-  const text = receipt.replace(/\*\*\* TOTAL CASH[\s\S]*?Total cash.*\n/, '').replace('$158.00', '$150.00');
+  const text = receipt.replace(/\*\*\* TOTAL CASH[\s\S]*?Total cash.*\n/, '').replace('$158.00', '$150.00')
+    .replace('$1,008.00', '$1,060.00').replace('$1,178.00', '$1,230.00');
   assert.deepEqual(parseReceipt([text], TODAY).cashTips, { value: 0, sure: true });
+});
+
+test('an unreadable cash section is not taken as no cash tips', () => {
+  const text = receipt.replace(/\*\*\* TOTAL CASH[\s\S]*?Total cash.*\n/, '~~\n').replace('$158.00', '$150.00');
+  assert.equal(parseReceipt([text], TODAY).cashTips.sure, false);
 });
 
 test('a misread number that doesn’t add up is flagged', () => {

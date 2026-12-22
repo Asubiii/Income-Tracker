@@ -204,8 +204,11 @@ export function parseReceipt(texts, today) {
   const allTips = get('all.tips');
   const noCashSection = !seen('cash') && !get('cash.tips').length;
   if (card.sure && noCashSection) {
-    // No cash payments are printed when there were none.
-    if (allTips.some(a => a.value === card.tips + otherTips)) cash = { value: 0, sure: true };
+    // The cash part isn't printed when nobody paid cash. A garbled heading looks the
+    // same, so it only counts as confirmed when the other payments cover all the sales.
+    const others = seen('other') ? get('other.amount') : [{ value: 0, weight: 0 }];
+    const allPaidByCard = Boolean(solve([get('credit.amount'), others], gross));
+    if (allTips.some(a => a.value === card.tips + otherTips)) cash = { value: 0, sure: allPaidByCard };
   } else if (card.sure && !cash.sure && cash.value !== null) {
     const match = get('cash.tips').find(c =>
       allTips.some(a => a.value === c.value + card.tips + otherTips));
@@ -229,6 +232,12 @@ export function parseReceipt(texts, today) {
     otherTips: other.value || 0,
   };
 }
+
+// Too little was read to be worth correcting by hand. Usually a soft or distant photo.
+export const isUnreadable = ({ netSales, cardTips, cashTips }) => {
+  const money = [netSales, cardTips, cashTips];
+  return money.filter(m => m.value === null).length >= 2 || !money.some(m => m.sure);
+};
 
 export const isComplete = r =>
   [r.date, r.times, r.netSales, r.cardTips, r.cashTips].every(field => field.sure);

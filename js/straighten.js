@@ -6,10 +6,10 @@ const OUT_WIDTH = 1100;
 
 export function straighten({ data, width, height }) {
   const gray = toGray(data, width * height);
-  const edges = findPaper(gray, width, height);
-  const flat = edges ? unwarp(gray, width, height, edges) : { data: gray, width, height };
+  const paper = findPaper(gray, width, height);
+  const flat = unwarp(gray, width, height, paper || wholePhoto(width, height));
   evenLight(flat);
-  return { ...levelLines(flat), foundPaper: Boolean(edges) };
+  return { ...levelLines(flat), foundPaper: Boolean(paper) };
 }
 
 function toGray(rgba, count) {
@@ -62,6 +62,13 @@ function otsu(values) {
   return threshold;
 }
 
+function wholePhoto(width, height) {
+  return {
+    step: 1, top: 0, bottom: height - 1, typical: width,
+    leftAt: new Array(height).fill(0), rightAt: new Array(height).fill(width - 1),
+  };
+}
+
 // Returns straight-ish left and right paper edges as x = f(y), or null.
 function findPaper(gray, width, height) {
   const step = Math.max(1, Math.round(width / MASK_WIDTH));
@@ -111,9 +118,11 @@ function findPaper(gray, width, height) {
   // A receipt is much taller than wide. Anything else is read as the whole photo.
   if (good.length < typical * 1.5 || typical > w * 0.95) return null;
 
+  // Smoothing is relative to the paper's width, so close-up photos get as much of it.
+  const reach = Math.max(8, Math.round(typical * 0.07));
   const smooth = side => y => {
-    const near = good.filter(g => Math.abs(g - y) <= 8);
-    const pool = (near.length > 4 ? near : good.slice().sort((a, b) =>
+    const near = good.filter(g => Math.abs(g - y) <= reach);
+    const pool = (near.length > reach / 2 ? near : good.slice().sort((a, b) =>
       Math.abs(a - y) - Math.abs(b - y)).slice(0, 9)).map(g => side[g]).sort((a, b) => a - b);
     return pool[pool.length >> 1];
   };
@@ -124,7 +133,7 @@ function findPaper(gray, width, height) {
   const l = smooth(left);
   const r = smooth(right);
   for (let y = 0; y < h; y++) { leftAt.push(l(y)); rightAt.push(r(y)); }
-  return { step, top, bottom, leftAt: average(leftAt, 6), rightAt: average(rightAt, 6), typical };
+  return { step, top, bottom, leftAt: average(leftAt, reach), rightAt: average(rightAt, reach), typical };
 }
 
 function average(values, radius) {

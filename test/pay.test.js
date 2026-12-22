@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hoursBetween, shiftPay, paycheck, periodFor, groupByPeriod } from '../js/pay.js';
+import { hoursBetween, shiftPay, paycheck, periodFor, periodDays, groupByPeriod } from '../js/pay.js';
 
 const shift = {
   date: '2026-12-09', kind: 'tipped', hours: 5, netSales: 50000,
@@ -42,4 +42,11 @@ test('a finished period is upcoming until the Monday after payday', () => {
   assert.equal(groupByPeriod([shift], '2026-12-20').current.shifts.length, 1);
   assert.equal(groupByPeriod([shift], '2026-12-27').upcoming.length, 1);
   assert.equal(groupByPeriod([shift], '2026-12-28').past.length, 1);
+});
+
+test('the calendar marks saved days, past days without a shift, and days still to come', () => {
+  const days = periodDays({ ...periodFor('2026-12-09'), shifts: [shift] }, '2026-12-10');
+  assert.equal(days.length, 14);
+  assert.deepEqual([days[0].date, days[13].date], ['2026-12-07', '2026-12-20']);
+  assert.deepEqual(days.slice(0, 5).map(d => d.state), ['empty', 'empty', 'saved', 'ahead', 'ahead']);
 });
