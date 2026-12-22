@@ -14,6 +14,29 @@ export const TIP_OUT_PERCENT = 6; // of total net sales
 export const SOCIAL_SECURITY = 0.062;
 export const MEDICARE = 0.0145;
 
+// Income tax held back from each check. Yearly amounts in cents, brackets as [up to, rate].
+const CHECKS_PER_YEAR = 26;
+
+// Maryland: the standard deduction and one exemption. 4.75% covers up to $100,000 a year.
+// These are the 2026 amounts. Check them once the Comptroller publishes 2027.
+const MARYLAND_UNTAXED = 340000 + 320000;
+const MARYLAND = [[Infinity, 0.0475]];
+
+// By the year of the payday. County is Montgomery's, for people who live there. Federal is
+// for a single person with nothing extra on their W-4 (IRS Publication 15-T).
+const TAXES = {
+  2026: {
+    county: [[Infinity, 0.032]],
+    federalUntaxed: 1610000,
+    federal: [[1240000, 0.10], [5040000, 0.12], [Infinity, 0.22]],
+  },
+  2027: {
+    county: [[5000000, 0.027], [15000000, 0.03], [Infinity, 0.033]],
+    federalUntaxed: 1660000,
+    federal: [[1280000, 0.10], [5202500, 0.12], [Infinity, 0.22]],
+  },
+};
+
 const toDay = date => Date.parse(`${date}T00:00:00Z`) / DAY;
 const toDate = day => new Date(day * DAY).toISOString().slice(0, 10);
 
@@ -67,16 +90,38 @@ export function periodDays(period, now, schedule) {
   });
 }
 
-export function paycheck(shifts) {
-  const sum = pick => shifts.reduce((total, shift) => total + pick(shift), 0);
-  const total = sum(s => shiftPay(s).total);
-  const cashTips = sum(s => (s.kind === 'training' ? 0 : s.cashTips));
-  const socialSecurity = Math.round(total * SOCIAL_SECURITY);
-  const medicare = Math.round(total * MEDICARE);
-  return {
-    total, cashTips, socialSecurity, medicare,
-    paycheck: total - cashTips - socialSecurity - medicare,
+// Tax withheld from one check: a year's worth of checks, minus what isn't taxed, through
+// the brackets, then back to one check.
+function withheld(gross, untaxed, brackets) {
+  const yearly = Math.max(0, gross * CHECKS_PER_YEAR - untaxed);
+  let tax = 0;
+  let from = 0;
+  brackets.forEach(([upTo, rate]) => {
+    tax += Math.max(0, Math.min(yearly, upTo) - from) * rate;
+    from = upTo;
+  });
+  return Math.round(tax / CHECKS_PER_YEAR);
+}
+
+// "choices" turns deductions off or back on, like { federal: false }. They all start on. Every amount is worked out
+// either way, but only the ones turned on come out of the paycheck.
+export function paycheck(shifts, payday, choices = {}) {
+  const sum = pick => shifts.reduce((total, shift) => total + pick(shiftPay(shift), shift), 0);
+  const earned = sum(pay => pay.tips + pay.wages);
+  const tipOut = sum(pay => pay.tipOut);
+  const gross = Math.max(0, earned - (choices.tipOut === false ? 0 : tipOut));
+  const year = payday.slice(0, 4) < '2027' ? TAXES[2026] : TAXES[2027];
+  const amounts = {
+    tipOut,
+    socialSecurity: Math.round(gross * SOCIAL_SECURITY),
+    medicare: Math.round(gross * MEDICARE),
+    maryland: withheld(gross, MARYLAND_UNTAXED, MARYLAND),
+    county: withheld(gross, MARYLAND_UNTAXED, year.county),
+    federal: withheld(gross, year.federalUntaxed, year.federal),
+    cashTips: sum((pay, shift) => (shift.kind === 'training' ? 0 : shift.cashTips)),
   };
+  const taken = Object.keys(amounts).filter(name => choices[name] !== false);
+  return { earned, amounts, taken, paycheck: taken.reduce((left, name) => left - amounts[name], earned) };
 }
 
 // Every pay period from the first saved shift to the one being worked, oldest first.

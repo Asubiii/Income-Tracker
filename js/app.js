@@ -8,6 +8,7 @@ import { isComplete, isUnreadable } from './parse.js';
 import * as calendar from './calendar.js';
 import { emptyCanvases, scanViewer } from './viewer.js';
 import { stayUpdated } from './update.js';
+import { dotsMenu, switchRow } from './menu.js';
 
 const root = document.getElementById('app');
 let account = null;
@@ -210,17 +211,59 @@ function dayGrid(period) {
     }));
 }
 
+const DEDUCTION_NAMES = {
+  tipOut: 'Tip-out',
+  socialSecurity: 'Social Security',
+  medicare: 'Medicare',
+  maryland: 'Maryland tax',
+  county: 'County tax',
+  federal: 'Federal tax',
+  cashTips: 'Cash tips',
+};
+const deductionNames = Object.entries(DEDUCTION_NAMES);
+const estimate = period => paycheck(period.shifts, period.payday, account.choices);
+
 function details(period) {
-  const sums = paycheck(period.shifts);
+  const { earned, amounts, taken } = estimate(period);
   return el('details', {}, el('summary', {}, 'Details'),
     period.shifts.length > 0 && el('ul', { className: 'rows' }, period.shifts.map(shift =>
       el('li', {}, el('button', { type: 'button', className: 'line', onclick: () => shiftScreen(shift) },
-        el('span', {}, dayDate(shift.date)), el('span', {}, dollars(shiftPay(shift).total)))))),
+        el('span', {}, dayDate(shift.date)), el('span', {}, dollars(shiftPay(shift).tips + shiftPay(shift).wages)))))),
     el('dl', { className: 'rows' },
-      line('Total earned', dollars(sums.total)),
-      line('Cash tips, already paid', dollars(-sums.cashTips)),
-      line('Social Security, 6.2%', dollars(-sums.socialSecurity)),
-      line('Medicare, 1.45%', dollars(-sums.medicare))));
+      line('Total earned', dollars(earned)),
+      deductionNames.filter(([name]) => taken.includes(name)).map(([name, label]) => line(label, dollars(-amounts[name])))));
+}
+
+// The paycheck figure, its details and the menu's switches, which all change together.
+function paycheckParts(period) {
+  const figure = el('p', { className: 'figure' });
+  const menuFigure = el('strong', { role: 'status' });
+  const values = Object.fromEntries(deductionNames.map(([name]) => [name, el('span', { className: 'small' })]));
+  let breakdown = details(period);
+
+  function update() {
+    const sums = estimate(period);
+    figure.textContent = menuFigure.textContent = dollars(sums.paycheck);
+    deductionNames.forEach(([name]) => { values[name].textContent = dollars(-sums.amounts[name]); });
+    const next = details(period);
+    next.open = breakdown.open;
+    breakdown.replaceWith(next);
+    breakdown = next;
+  }
+  const switches = deductionNames.map(([name, label]) =>
+    switchRow(label, values[name], estimate(period).taken.includes(name), on => {
+      try {
+        store.saveChoice(name, on);
+      } catch (error) {
+        if (error instanceof store.SignedOut) return expired();
+        throw error;
+      }
+      refresh();
+      update();
+    }));
+  const wrapper = el('div', {}, breakdown);
+  update();
+  return { figure, breakdown: wrapper, switches: [el('p', { className: 'line sum' }, 'Paycheck', menuFigure), switches] };
 }
 
 // The fine print. It sits below the first screenful, so it's only seen by scrolling down.
@@ -230,7 +273,8 @@ function about() {
     el('h2', {}, 'About'),
     part('Receipt photos', CAMERA_TIP),
     part('Shift total', `Card tips, gratuity and cash tips, minus a ${TIP_OUT_PERCENT}% tip-out on total net sales, plus ${dollars(HOURLY_WAGE)} an hour. Training shifts are hours times training pay.`),
-    part('Paycheck', 'An estimate: your shift totals, minus cash tips you already have, Social Security (6.2%) and Medicare (1.45%). Income tax isn’t taken out.'),
+    part('Paycheck', 'An estimate: everything you earned, minus what’s turned on in the \u22ee menu. Cash tips come out because you already have them. Social Security is 6.2% and Medicare is 1.45%.'),
+    part('Income tax', 'Maryland tax is 4.75%, after the standard deduction and one exemption. County tax is for people who live in Montgomery County: 3.2%, or 2.7% to 3.3% for paydays from January 2027. Federal tax assumes you’re single with nothing extra on your W-4. Many tips can be deducted from it when you file, so turn it off if KPOT doesn’t take it out of your checks.'),
     part('Calendar', `Green days have a saved shift and red days are missing one. ${account.schedule
       ? 'Days off stay gray, going by your 7shifts calendar.' : 'Days off are red too.'}`),
     part('Pay periods', 'Two weeks ending on a Sunday, paid the following Friday.'));
@@ -244,6 +288,8 @@ function planned(date) {
 
 const STAGES = { current: 'Current paycheck', upcoming: 'Upcoming paycheck', past: 'Past paycheck' };
 
+const menuItem = (text, onclick) => el('button', { type: 'button', className: 'line item', onclick }, text);
+
 function homeScreen() {
   const periods = listPeriods(account.shifts, today());
   const found = periods.findIndex(p => p.end === viewing);
@@ -253,8 +299,16 @@ function homeScreen() {
     type: 'button', className: 'arrow', 'aria-label': label, disabled: !periods[index + step],
     onclick: () => { viewing = periods[index + step].end; homeScreen(); },
   }, symbol);
+  const parts = paycheckParts(period);
+  const menu = dotsMenu('Menu',
+    parts.switches,
+    el('hr', {}),
+    menuItem('Type in a shift', () => shiftScreen({})),
+    calendar.isAvailable() && menuItem(account.schedule ? 'Update calendar' : 'Connect calendar', calendar.connect),
+    menuItem('Settings', settingsScreen),
+    menuItem('Reset', resetScreen));
   show(el('div', { className: 'screen' },
-    bar('Tip Tracker', 'Settings', settingsScreen),
+    el('header', { className: 'bar' }, el('h1', {}, 'Tip Tracker'), menu),
     card(
       el('div', { className: 'period' },
         arrow(-1, '\u2039', 'Earlier pay period'),
@@ -262,23 +316,16 @@ function homeScreen() {
           el('h2', {}, STAGES[period.stage]),
           small(`${shortDate(period.start)} – ${shortDate(period.end)}, paid ${shortDate(period.payday)}`)),
         arrow(1, '\u203a', 'Later pay period')),
-      el('p', { className: 'figure' }, dollars(paycheck(period.shifts).paycheck)),
+      parts.figure,
       dayGrid(period),
-      details(period)),
+      parts.breakdown),
     photoPicker('Choose receipt photos'),
-    el('div', { className: 'links' },
-      link('Type it in', () => shiftScreen({})),
-      calendar.isAvailable() && calendarIsOld() &&
-        link(account.schedule ? 'Update calendar' : 'Connect calendar', calendar.connect),
-      account.unsaved >= BACKUP_REMINDER && backupButton('link'))),
+    account.unsaved >= BACKUP_REMINDER && el('div', { className: 'links' }, backupButton('link'))),
   about());
   idle = true;
 }
 
 // Google Calendar ------------------------------------------------------------
-
-const WEEK = 7 * 86400000;
-const calendarIsOld = () => !account.schedule || Date.parse(today()) - Date.parse(account.schedule.updated) >= WEEK;
 
 async function calendarScreen({ token, error }) {
   show(bar('Google Calendar'), el('p', { role: 'status' }, 'Reading your shifts'), el('div', { className: 'progress' }));
@@ -531,8 +578,12 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
     trainingWage.hidden = !training.checked;
     const s = read();
     if (problemWith(s)) { total.replaceChildren(); return; }
-    total.replaceChildren(
-      el('span', { className: 'line' }, el('strong', {}, 'Shift total'), el('strong', {}, dollars(shiftPay(s).total))));
+    const pay = shiftPay(s);
+    total.replaceChildren(...[
+      pay.tipOut > 0 && el('span', { className: 'line small' }, el('span', {}, 'Earned'), el('span', {}, dollars(pay.tips + pay.wages))),
+      pay.tipOut > 0 && el('span', { className: 'line small' }, el('span', {}, 'Tip-out'), el('span', {}, dollars(-pay.tipOut))),
+      el('span', { className: 'line' }, el('strong', {}, 'Shift total'), el('strong', {}, dollars(pay.total))),
+    ].filter(Boolean));
   }
   const fillHours = () => {
     const hours = hoursBetween(inputs.start.value, inputs.end.value);
@@ -598,6 +649,22 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
 }
 
 // Settings -------------------------------------------------------------------
+
+function resetScreen() {
+  const shifts = account.shifts.length;
+  const form = el('form', {},
+    el('p', {}, `This erases ${shifts ? `your ${count(shifts)}, ` : ''}your connected calendar and your menu choices from this phone. It can’t be undone.`),
+    small('Your username and code stay the same.'),
+    shifts > 0 && backupButton('link'),
+    el('button', { type: 'submit', className: 'main' }, 'Erase everything'));
+  submitting(form, async () => {
+    store.reset();
+    viewing = null;
+    refresh();
+    homeScreen();
+  });
+  show(bar('Reset your data?', 'Cancel', homeScreen), form);
+}
 
 function settingsScreen() {
   const oldPin = pinInput('current-password');

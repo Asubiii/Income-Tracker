@@ -70,3 +70,15 @@ test('changing the code and deleting the account need the current code', () => {
   store.signIn('sam', '4826');
   assert.equal(store.load().shifts.length, 1, 'other accounts are untouched');
 });
+
+test('a reset erases the data and keeps the account', () => {
+  store.signUp('robin', '5830');
+  store.saveShift(shift);
+  store.saveChoice('federal', false);
+  store.saveSchedule({ updated: '2026-03-03', from: '2026-03-01', to: '2026-03-14', days: [] });
+  store.reset();
+  assert.deepEqual(store.load(), { username: 'robin', pin: '5830', shifts: [], unsaved: 0 });
+  store.signOut();
+  store.signIn('robin', '5830');
+  assert.equal(store.load().username, 'robin');
+});

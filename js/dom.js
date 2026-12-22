@@ -12,7 +12,7 @@ export function el(tag, props = {}, ...children) {
 }
 
 export const dollars = cents =>
-  (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  (cents / 100 || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 export function toCents(text) {
   const clean = String(text).replace(/[$,\s]/g, '');

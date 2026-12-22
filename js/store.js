@@ -101,6 +101,11 @@ export const deleteShift = id => change(account => {
 // Work days from Google Calendar, or null to forget them. Not part of backups.
 export const saveSchedule = schedule => change(account => { account.schedule = schedule; });
 
+// Which deductions come out of the paycheck, like { federal: false }.
+export const saveChoice = (name, on) => change(account => {
+  account.choices = { ...account.choices, [name]: on };
+});
+
 export function changePin(oldPin, newPin) {
   change(account => {
     if (account.pin !== oldPin) throw new Error('Your current code is wrong.');
@@ -108,6 +113,12 @@ export function changePin(oldPin, newPin) {
     account.pin = newPin;
   });
 }
+
+// Back to a new account with the same username and code.
+export const reset = () => change((account, accounts) => {
+  const { username, pin } = account;
+  accounts[keyFor(username)] = { username, pin, shifts: [], unsaved: 0 };
+});
 
 export function deleteAccount(pin) {
   change((account, accounts) => {

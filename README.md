@@ -17,8 +17,11 @@ check the numbers, and see an estimated paycheck for each pay period.
 - The hourly wage is $4.00 and the tip-out is 6%, the same for everyone. Both are at the top
   of `js/pay.js`. Training shifts use the hourly pay typed in for them.
 - Card tips include the gratuity under Total Credit Payments.
-- Estimated paycheck = shift totals − cash tips − Social Security (6.2%) − Medicare (1.45%)
-- Income tax isn't included.
+- Estimated paycheck = everything earned, minus the deductions turned on in the ⋮ menu: tip-out,
+  Social Security (6.2%), Medicare (1.45%), Maryland tax, Montgomery County tax, federal tax
+  and cash tips already received. They all start turned on.
+- Tax rates are in `js/pay.js`, by the year of the payday. They need a check every January.
+  Sources: IRS Publication 15-T, the Comptroller of Maryland and Montgomery County Resolution 20-1121.
 - Pay periods are two weeks, end on a Sunday, and pay the Friday after. The dates are at
   the top of `js/pay.js`.
 
