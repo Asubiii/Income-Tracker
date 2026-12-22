@@ -430,7 +430,7 @@ function importList(items) {
         const row = [
           el('span', {}, scan?.date.value ? dayDate(scan.date.value) : `Receipt ${i + 1}`),
           el('span', { className: states[i] === 'check' || states[i] === 'unread' ? 'flag' : '' },
-            says[states[i]] || dollars(shiftPay(shiftFrom(scan)).total)),
+            item.problem && states[i] === 'unread' ? 'Not read' : says[states[i]] || dollars(shiftPay(shiftFrom(scan)).total)),
         ];
         return el('li', {}, states[i] === 'saved' || states[i] === 'repeat' ? el('div', { className: 'line' }, row)
           : el('button', { type: 'button', className: 'line', onclick: () =>
