@@ -114,25 +114,37 @@ function findPaper(gray, width, height) {
   for (let y = 0; y < h; y++) if (right[y] > 0) rows.push(y);
   const widths = rows.map(y => right[y] - left[y]).sort((a, b) => a - b);
   const typical = widths[widths.length >> 1];
-  const good = rows.filter(y => Math.abs(right[y] - left[y] - typical) < typical * 0.3);
+  const paperWide = rows.filter(y => Math.abs(right[y] - left[y] - typical) < typical * 0.3);
+  // A hand holding the receipt can be as bright and as wide as the paper. Its rows sit off
+  // to one side of the rows around them.
+  const middle = values => values.slice().sort((a, b) => a - b)[values.length >> 1];
+  const good = paperWide.filter(y => {
+    const around = paperWide.filter(g => Math.abs(g - y) <= typical * 0.6);
+    return [left, right].every(side =>
+      Math.abs(side[y] - middle(around.map(g => side[g]))) < typical * 0.15);
+  });
   // A receipt is much taller than wide. Anything else is read as the whole photo.
   if (good.length < typical * 1.5 || typical > w * 0.95) return null;
 
   // Smoothing is relative to the paper's width, so close-up photos get as much of it.
   const reach = Math.max(8, Math.round(typical * 0.07));
-  const smooth = side => y => {
-    const near = good.filter(g => Math.abs(g - y) <= reach);
-    const pool = (near.length > reach / 2 ? near : good.slice().sort((a, b) =>
-      Math.abs(a - y) - Math.abs(b - y)).slice(0, 9)).map(g => side[g]).sort((a, b) => a - b);
-    return pool[pool.length >> 1];
-  };
   const top = good[0];
   const bottom = good[good.length - 1];
-  const leftAt = [];
-  const rightAt = [];
-  const l = smooth(left);
-  const r = smooth(right);
-  for (let y = 0; y < h; y++) { leftAt.push(l(y)); rightAt.push(r(y)); }
+  const edge = side => {
+    // Rows that were left out are filled in along a straight line between their neighbors.
+    const filled = [];
+    let next = 0;
+    for (let y = 0; y < h; y++) {
+      while (next < good.length - 1 && good[next] < y) next++;
+      const above = good[Math.max(0, next - 1)];
+      const below = good[next];
+      const share = Math.min(Math.max((y - above) / (below - above || 1), 0), 1);
+      filled.push(side[above] + (side[below] - side[above]) * share);
+    }
+    return filled.map((_, y) => middle(filled.slice(Math.max(0, y - reach), y + reach + 1)));
+  };
+  const leftAt = edge(left);
+  const rightAt = edge(right);
   return { step, top, bottom, leftAt: average(leftAt, reach), rightAt: average(rightAt, reach), typical };
 }
 
@@ -217,14 +229,15 @@ function levelLines({ data, width, height }) {
       ink[y * w + x] = sum;
     }
   }
+  // How well each slope fits each band, from 0 (no better than average) to 1 (its best).
   const margin = Math.round(w * 0.06);
-  const band = Math.round(w * 0.7);
+  const band = Math.round(w * 0.5);
   const hop = Math.round(band / 2);
-  const slopes = [];
+  const slopes = Array.from({ length: 61 }, (_, i) => (i - 30) / 100);
+  const fits = [];
   for (let top = 0; top === 0 || top + band <= h; top += hop) {
     const bandHeight = Math.min(band, h - top);
-    let best = { score: -1, slope: 0 };
-    for (let slope = -0.3; slope <= 0.3001; slope += 0.01) {
+    const scores = slopes.map(slope => {
       const rows = new Float64Array(bandHeight);
       for (let y = 0; y < bandHeight; y++) {
         for (let x = margin; x < w - margin; x += 2) {
@@ -234,14 +247,13 @@ function levelLines({ data, width, height }) {
       }
       let score = 0;
       for (let y = 1; y < bandHeight; y++) score += (rows[y] - rows[y - 1]) ** 2;
-      if (score > best.score) best = { score, slope };
-    }
-    slopes.push(best.slope);
+      return score;
+    });
+    const usual = scores.reduce((sum, v) => sum + v, 0) / scores.length;
+    const best = Math.max(...scores);
+    fits.push(scores.map(v => (best > usual ? Math.max(0, v - usual) / (best - usual) : 0)));
   }
-  const steady = average(slopes.map((_, i) => {
-    const near = slopes.slice(Math.max(0, i - 1), i + 2).sort((a, b) => a - b);
-    return near[near.length >> 1];
-  }), 1);
+  const steady = average(steadiest(fits, slopes), 1);
 
   const out = new Uint8ClampedArray(width * height).fill(255);
   for (let y = 0; y < height; y++) {
@@ -258,4 +270,30 @@ function levelLines({ data, width, height }) {
     }
   }
   return { data: out, width, height };
+}
+
+// The best slope for every band when a sudden change from one band to the next counts
+// against it. Paper bends gradually, so a crease or shadow can't throw off its band.
+function steadiest(fits, slopes) {
+  const COST = 12; // per unit of slope: a jump of 0.08 costs about one band's best fit
+  let totals = fits[0];
+  const cameFrom = [];
+  for (const fit of fits.slice(1)) {
+    const from = [];
+    totals = fit.map((value, i) => {
+      let best = 0;
+      const total = j => totals[j] - COST * Math.abs(slopes[i] - slopes[j]);
+      for (let j = 1; j < slopes.length; j++) if (total(j) > total(best)) best = j;
+      from.push(best);
+      return total(best) + value;
+    });
+    cameFrom.push(from);
+  }
+  let at = totals.indexOf(Math.max(...totals));
+  const path = [slopes[at]];
+  for (const from of cameFrom.reverse()) {
+    at = from[at];
+    path.unshift(slopes[at]);
+  }
+  return path;
 }

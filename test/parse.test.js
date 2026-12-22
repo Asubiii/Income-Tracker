@@ -59,9 +59,32 @@ test('an unreadable cash section is not taken as no cash tips', () => {
   assert.equal(parseReceipt([text], TODAY).cashTips.sure, false);
 });
 
-test('a misread number that doesn’t add up is flagged', () => {
-  const text = receipt.replace('Tips (15%) $8.00', 'Tips (15%) $3.00');
-  assert.deepEqual(parseReceipt([text], TODAY).cashTips, { value: 300, sure: false });
+test('a misread number is corrected when the rest of the receipt agrees on another', () => {
+  const tips = receipt.replace('Tips (15%) $8.00', 'Tips (15%) $3.00');
+  assert.deepEqual(parseReceipt([tips], TODAY).cashTips, { value: 800, sure: true });
+  const net = receipt.replace('sales $1,000.00', 'sales $9,000.00');
+  assert.deepEqual(parseReceipt([net, net], TODAY).netSales, { value: 100000, sure: true });
+  // The same digit misread in both places that print card tips.
+  const card = receipt.replaceAll('$150.00', '$160.00');
+  assert.deepEqual(parseReceipt([card, card], TODAY).cardTips, { value: 17000, sure: true });
+});
+
+test('a misread number that nothing else can settle is flagged', () => {
+  const text = receipt.replace('Tips (15%) $8.00', 'Tips (15%) $3.00').replace('Total cash $60.00', 'Total cash ~');
+  assert.equal(parseReceipt([text], TODAY).cashTips.sure, false);
+});
+
+test('net sales can be confirmed by the average per guest', () => {
+  const text = receipt.replace('*** SALES', 'Total guests served 24\nAverage spend per guest $41.67\n*** SALES')
+    .replace('Soda (12) $300.00', 'Soda (12) ~').replace('Tax $60.00', 'Tax ~');
+  assert.deepEqual(parseReceipt([text], TODAY).netSales, { value: 100000, sure: true });
+});
+
+test('a dollar sign read twice and a garbled tax line are understood', () => {
+  assert.deepEqual(readMoney('Total net sales $4512.30'), [451230, 51230]);
+  assert.deepEqual(readMoney('Total net sales $4,512.30'), [451230]);
+  const text = receipt.replace('Tax $60.00', 'Mr = $60.00').replace('Soda (12) $300.00', 'Soda (12) ~');
+  assert.deepEqual(parseReceipt([text], TODAY).netSales, { value: 100000, sure: true });
 });
 
 test('the arithmetic picks the right reading when two disagree', () => {

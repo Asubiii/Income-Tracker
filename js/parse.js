@@ -21,6 +21,8 @@ const LABELS = {
     ['gross', /gross/i],
     ['fees', /gratuity\s+and|and\s+fees/i],
     ['nonCash', /non.?cash/i],
+    ['average', /average|per\s+guest/i],
+    ['paid', /^\W*\w?otal\s+am/i],
   ],
   payments: [
     ['total', /tota.?\W*\s*(cash|credit|other)|^\W*total\b/i],
@@ -38,7 +40,10 @@ export function readMoney(text) {
   const digits = match[2].replace(/\D/g, '');
   if (digits.length < 3 || digits.length > 7) return [];
   const values = [Number(digits)];
-  if (!match[1] && /^[3589]/.test(digits) && digits.length > 3) values.push(Number(digits.slice(1)));
+  const noSign = !match[1] && /^[3589]/.test(digits) && digits.length > 3;
+  // Thousands are printed with a comma. "$4512.30" is "$512.30" with the sign read twice.
+  const noComma = digits.length === 6 && /^\d{4}\D/.test(match[2]);
+  if (noSign || noComma) values.push(Number(digits.slice(1)));
   return values;
 }
 
@@ -72,6 +77,10 @@ function readPass(text) {
     } else if (items && /[a-z]{3}/.test(line)) {
       items.push(readMoney(line)[0]);
     }
+    const guests = section === 'top' && line.match(/guests\s+ser\w*\D*(\d{1,3})\W*$/i);
+    if (guests) add('guests', [Number(guests[1])]);
+    // The one line between net and gross sales is the tax, even when its name is garbled.
+    if (section === 'top' && !label && found.net && !found.gross) add('tax', readMoney(line));
     if (label) add(section === 'top' ? label[0] : `${section}.${label[0]}`, readMoney(line));
   }
   return { found, sections };
@@ -139,87 +148,130 @@ function candidates(passes, key) {
   return [...votes].map(([value, weight]) => ({ value, weight })).sort((a, b) => b.weight - a.weight);
 }
 
-// Finds values for the parts and their total that add up. If only one line is
-// unreadable, it is worked out from the others but not treated as confirmed.
-function solve(parts, total) {
-  let best = null;
-  const pick = (index, chosen, sum, weight) => {
-    if (index === parts.length) {
-      const match = total.find(t => t.value === sum);
-      if (match && (!best || weight + match.weight > best.weight)) {
-        best = { values: chosen, weight: weight + match.weight };
-      }
-      return;
-    }
-    parts[index].slice(0, 5).forEach(c =>
-      pick(index + 1, [...chosen, c.value], sum + c.value, weight + c.weight));
-  };
-  if (total.length && parts.every(p => p.length)) pick(0, [], 0, 0);
-  return best && best.values;
-}
-
 const EMPTY = { value: null, sure: false };
 
-function workOut(own, others, total) {
-  if (own.length) return { value: own[0].value, sure: false };
-  if (!total.length || others.some(o => !o.length)) return EMPTY;
-  const value = total[0].value - others.reduce((sum, o) => sum + o[0].value, 0);
-  return value >= 0 ? { value, sure: false } : EMPTY;
+// Every value one line could have, given the lines it adds up with: the total minus the
+// other parts. As strong as its weakest line.
+function missing(total, others) {
+  let results = total.slice(0, 4);
+  for (const other of others) {
+    results = results.flatMap(t => other.slice(0, 4).map(o =>
+      ({ value: t.value - o.value, weight: Math.min(t.weight, o.weight) })));
+  }
+  return strongest(results.filter(r => r.value >= 0));
+}
+
+function sum(parts) {
+  let results = [{ value: 0, weight: Infinity }];
+  for (const part of parts) {
+    results = results.flatMap(t => part.slice(0, 4).map(o =>
+      ({ value: t.value + o.value, weight: Math.min(t.weight, o.weight) })));
+  }
+  return strongest(results);
+}
+
+function strongest(list) {
+  const best = new Map();
+  list.forEach(({ value, weight }) => best.set(value, Math.max(best.get(value) || 0, weight)));
+  return [...best].map(([value, weight]) => ({ value, weight })).sort((a, b) => b.weight - a.weight);
+}
+
+// Puts several lists for the same amount together, adding up the votes.
+function pool(...lists) {
+  const votes = new Map();
+  lists.flat().forEach(({ value, weight }) => votes.set(value, (votes.get(value) || 0) + weight));
+  return [...votes].map(([value, weight]) => ({ value, weight })).sort((a, b) => b.weight - a.weight);
+}
+
+// Picks one value from what was read on its line ("read"), what the arithmetic says it
+// should be ("sums", each from different lines) and other places it's printed ("copies").
+// It's sure when two of those agree and no other value comes close. A copy is weaker than
+// a sum, since the same digit can be misread the same way twice.
+function settle(read, sums, copies = []) {
+  const votes = new Map();
+  const count = (list, kind) => list.forEach(({ value, weight }) => {
+    const vote = votes.get(value) || { value, score: 0, read: 0, sums: 0, copies: 0 };
+    vote.score += kind === 'sums' ? weight * 2 : weight;
+    vote[kind] += 1;
+    votes.set(value, vote);
+  });
+  count(read, 'read');
+  sums.forEach(list => count(list, 'sums'));
+  copies.forEach(list => count(list, 'copies'));
+  const proof = v => v.sums + (v.read ? 1 : 0) + (v.copies ? 0.5 : 0);
+  const ranked = [...votes.values()].map(v => ({ ...v, score: v.score * Math.max(1, proof(v)) }))
+    .sort((a, b) => b.score - a.score);
+  if (!ranked.length) return EMPTY;
+  const [first, second] = ranked;
+  const clear = !second || first.score >= second.score * 1.5;
+  return { value: first.value, sure: clear && proof(first) >= 1.5 && (first.sums > 0 || first.read > 0) };
 }
 
 export function parseReceipt(texts, today) {
   const passes = texts.map(readPass);
   const get = key => candidates(passes, key);
   const seen = name => passes.some(p => p.sections.has(name));
+  const ZERO = [{ value: 0, weight: texts.length }];
+  const line = (section, name) => (seen(section) || get(`${section}.${name}`).length ? get(`${section}.${name}`) : ZERO);
 
-  const [net, tax, gross, itemSum] = ['net', 'tax', 'gross', 'itemSum'].map(get);
-  const sales = solve([net, tax], gross) || solve([net], itemSum) || solve([itemSum, tax], gross);
-  const netSales = sales ? { value: sales[0], sure: true }
-    : [net, itemSum].reduce((best, own) =>
-      (best.value === null ? workOut(own, [tax], gross) : best), EMPTY);
+  // Gross sales is printed at the top and again as the amount of all payments.
+  const gross = pool(get('gross'), get('all.amount'),
+    sum(['cash', 'credit', 'other'].map(section => line(section, 'amount'))));
+  const guests = get('guests')[0];
+  const average = get('average')[0];
+  const perGuest = guests && average ? guests.value * average.value : null;
+  const fitsGuests = ({ value }) => perGuest !== null && Math.abs(value - perGuest) <= guests.value / 2 + 1;
+  const net = [get('net'), missing(gross, [get('tax')]), get('itemSum')];
+  const netSales = settle(net[0], [net[1], net[2], strongest(net.flat().filter(fitsGuests)).slice(0, 1)]);
 
-  const tipsIn = section => {
-    const [amount, tips, gratuity, total] =
-      ['amount', 'tips', 'gratuity', 'total'].map(k => get(`${section}.${k}`));
-    const added = solve([amount, tips, gratuity], total);
-    if (added) return { value: added[1] + added[2], sure: true, tips: added[1], gratuity: added[2] };
-    const extra = gratuity.length ? gratuity[0].value : 0;
-    const guess = workOut(tips, [amount, gratuity], total);
-    if (guess.value === null) return EMPTY;
-    return { value: guess.value + extra, sure: false, tips: guess.value, gratuity: extra };
-  };
+  // Tips and gratuity under each kind of payment: amount + tips + gratuity = total.
+  const other = seen('other') ? {
+    tips: settle(get('other.tips'), [missing(get('other.total'), [get('other.amount'), get('other.gratuity')])]).value || 0,
+    gratuity: get('other.gratuity')[0]?.value || 0,
+  } : { tips: 0, gratuity: 0 };
+  const known = value => [{ value, weight: texts.length }];
+  const cardTips = list => missing(list, [known(other.tips)]); // non-cash tips without the other kinds
 
-  let card = seen('credit') || get('credit.tips').length ? tipsIn('credit') : EMPTY;
-  let cash = seen('cash') || get('cash.tips').length ? tipsIn('cash') : EMPTY;
-  const other = seen('other') ? tipsIn('other') : EMPTY;
-
-  // "Non-cash tips" near the top repeats the credit tips, a second chance to confirm.
-  const nonCash = get('nonCash');
-  const otherTips = other.tips || 0;
-  if (!card.sure && card.value !== null) {
-    const match = get('credit.tips').find(c => nonCash.some(n => n.value === c.value + otherTips));
-    if (match) card = { ...card, value: match.value + card.gratuity, tips: match.value, sure: get('credit.gratuity').length > 0 };
+  let card = EMPTY;
+  if (seen('credit') || get('credit.tips').length) {
+    const gratuity = settle(get('credit.gratuity'),
+      [missing(get('credit.total'), [get('credit.amount'), get('credit.tips')])],
+      [missing(get('fees'), [line('cash', 'gratuity'), known(other.gratuity)])]);
+    const tips = settle(get('credit.tips'), [
+      missing(get('credit.total'), [get('credit.amount'), gratuity.value === null ? [] : known(gratuity.value)]),
+      missing(get('all.tips'), [get('cash.tips'), known(other.tips)]),
+      cardTips(missing(get('paid'), [gross, get('fees')])),
+    ], [cardTips(get('nonCash'))]);
+    if (tips.value !== null) {
+      card = {
+        value: tips.value + (gratuity.value || 0), sure: tips.sure && gratuity.sure,
+        tips: tips.value, gratuity: gratuity.value || 0,
+      };
+    }
   }
-  // Tips for all payments = cash tips + credit tips + other tips.
-  const allTips = get('all.tips');
+
+  let cash = EMPTY;
+  if (seen('cash') || get('cash.tips').length) {
+    const gratuity = settle(get('cash.gratuity'),
+      [missing(get('cash.total'), [get('cash.amount'), get('cash.tips')])],
+      [missing(get('fees'), [card.value === null ? [] : known(card.gratuity), known(other.gratuity)])]);
+    const tips = settle(get('cash.tips'), [
+      missing(get('cash.total'), [get('cash.amount'), known(gratuity.value || 0)]),
+      card.value === null ? [] : missing(get('all.tips'), [known(card.tips), known(other.tips)]),
+    ]);
+    if (tips.value !== null) {
+      cash = { value: tips.value + (gratuity.value || 0), sure: tips.sure && gratuity.sure };
+    }
+  }
+
   const noCashSection = !seen('cash') && !get('cash.tips').length;
   if (card.sure && noCashSection) {
     // The cash part isn't printed when nobody paid cash. A garbled heading looks the
     // same, so it only counts as confirmed when the other payments cover all the sales.
-    const others = seen('other') ? get('other.amount') : [{ value: 0, weight: 0 }];
-    const allPaidByCard = Boolean(solve([get('credit.amount'), others], gross));
-    if (allTips.some(a => a.value === card.tips + otherTips)) cash = { value: 0, sure: allPaidByCard };
-  } else if (card.sure && !cash.sure && cash.value !== null) {
-    const match = get('cash.tips').find(c =>
-      allTips.some(a => a.value === c.value + card.tips + otherTips));
-    if (match) {
-      cash = { value: match.value + cash.gratuity, sure: get('cash.gratuity').length > 0 };
-    }
-  }
-
-  if (cash.value === null && !noCashSection && allTips.length && card.value !== null) {
-    const rest = allTips[0].value - card.tips - otherTips;
-    if (rest >= 0) cash = { value: rest, sure: false };
+    const others = seen('other') ? get('other.amount') : ZERO;
+    const paid = sum([get('credit.amount'), others]);
+    const allPaidByCard = paid.some(p => get('gross').some(g => g.value === p.value));
+    if (get('all.tips').some(a => a.value === card.tips + other.tips)) cash = { value: 0, sure: allPaidByCard };
   }
 
   const strip = ({ value, sure }) => ({ value, sure });
@@ -229,7 +281,7 @@ export function parseReceipt(texts, today) {
     netSales: strip(netSales),
     cardTips: strip(card),
     cashTips: strip(cash),
-    otherTips: other.value || 0,
+    otherTips: other.tips + other.gratuity,
   };
 }
 
