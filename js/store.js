@@ -63,8 +63,6 @@ export function signUp(username, pin, backup) {
   if (Object.hasOwn(accounts, key)) throw new Error('That username is already on this phone. Sign in instead.');
   accounts[key] = {
     username: name, pin,
-    wage: backup ? backup.wage : null,
-    tipOutPercent: backup ? backup.tipOutPercent : null,
     shifts: backup ? backup.shifts : [],
     unsaved: 0,
   };
@@ -87,9 +85,6 @@ export function load() {
   if (!account) throw new SignedOut();
   return account;
 }
-
-export const saveRates = (wage, tipOutPercent) =>
-  change(account => Object.assign(account, { wage, tipOutPercent }));
 
 export const saveShift = shift => change(account => {
   const id = shift.id || newId();
@@ -121,8 +116,8 @@ export function deleteAccount(pin) {
 
 // Backups --------------------------------------------------------------------
 
-export function makeBackup({ username, wage, tipOutPercent, shifts }) {
-  return JSON.stringify({ app: 'tip-tracker', version: 1, username, wage, tipOutPercent, shifts }, null, 1);
+export function makeBackup({ username, shifts }) {
+  return JSON.stringify({ app: 'tip-tracker', version: 1, username, shifts }, null, 1);
 }
 
 export const markBackedUp = () => change(account => { account.unsaved = 0; });
@@ -134,7 +129,6 @@ export function readBackup(text) {
   try { data = JSON.parse(text); } catch { throw bad; }
   if (!data || data.app !== 'tip-tracker' || !Array.isArray(data.shifts)) throw bad;
   const cents = n => Number.isInteger(n) && n >= 0 && n <= 10000000;
-  const percent = n => typeof n === 'number' && n >= 0 && n <= 100;
   const time = t => t === '' || (typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
   const isDate = d => typeof d === 'string' && /^20\d\d-\d\d-\d\d$/.test(d) &&
     !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
@@ -142,15 +136,14 @@ export function readBackup(text) {
     const ok = s && typeof s.id === 'string' && /^[0-9a-f]{24}$/.test(s.id) && isDate(s.date) &&
       ['tipped', 'training'].includes(s.kind) && time(s.start) && time(s.end) &&
       typeof s.hours === 'number' && s.hours > 0 && s.hours <= 24 &&
-      [s.netSales, s.cardTips, s.cashTips, s.wage].every(cents) && percent(s.tipOutPercent);
+      [s.netSales, s.cardTips, s.cashTips].every(cents) && (s.kind === 'tipped' || cents(s.wage));
     if (!ok) throw bad;
-    const { id, date, kind, start, end, hours, netSales, cardTips, cashTips, wage, tipOutPercent } = s;
-    return { id, date, kind, start, end, hours, netSales, cardTips, cashTips, wage, tipOutPercent };
+    const { id, date, kind, start, end, hours, netSales, cardTips, cashTips, wage } = s;
+    const shift = { id, date, kind, start, end, hours, netSales, cardTips, cashTips };
+    return kind === 'training' ? { ...shift, wage } : shift;
   });
   return {
     username: typeof data.username === 'string' ? data.username.slice(0, 20) : '',
-    wage: cents(data.wage) ? data.wage : null,
-    tipOutPercent: percent(data.tipOutPercent) ? data.tipOutPercent : null,
     shifts,
   };
 }

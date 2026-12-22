@@ -15,13 +15,12 @@ const store = await import('../js/store.js');
 
 const shift = {
   date: '2026-03-03', kind: 'tipped', start: '16:05', end: '22:20', hours: 6.25,
-  netSales: 100000, cardTips: 17000, cashTips: 800, wage: 500, tipOutPercent: 5,
+  netSales: 100000, cardTips: 17000, cashTips: 800,
 };
 
 test('accounts on one phone are separate and need their own code', () => {
   assert.throws(() => store.signUp('sam', '1234'), /easy/);
   store.signUp('Sam', '4826');
-  store.saveRates(500, 5);
   store.saveShift(shift);
   store.signOut();
   assert.throws(() => store.load(), store.SignedOut);
@@ -42,16 +41,22 @@ test('a backup moves shifts to another account, without the code', () => {
   store.signOut();
   store.signUp('sam_new', '3957', backup);
   assert.equal(store.load().shifts.length, 1);
-  assert.equal(store.load().wage, 500);
   store.mergeBackup(backup);
   assert.equal(store.load().shifts.length, 1, 'loading it again adds no duplicates');
+});
+
+test('a backup made when people set their own rates still loads', () => {
+  const old = JSON.parse(store.makeBackup(store.load()));
+  Object.assign(old, { wage: 500, tipOutPercent: 5 });
+  Object.assign(old.shifts[0], { wage: 500, tipOutPercent: 5 });
+  assert.deepEqual(store.readBackup(JSON.stringify(old)).shifts, store.load().shifts);
 });
 
 test('damaged or unrelated files are refused', () => {
   const good = JSON.parse(store.makeBackup(store.load()));
   const withShift = change => JSON.stringify({ ...good, shifts: [{ ...good.shifts[0], ...change }] });
   for (const text of ['', 'null', '{}', '[]', withShift({ date: '2026-02-31' }),
-    withShift({ cardTips: '17000' }), withShift({ hours: 99 }), withShift({ id: '<b>' })]) {
+    withShift({ cardTips: '17000' }), withShift({ hours: 99 }), withShift({ kind: 'training' }), withShift({ id: '<b>' })]) {
     assert.throws(() => store.readBackup(text), /isn’t a Tip Tracker backup/, text);
   }
 });

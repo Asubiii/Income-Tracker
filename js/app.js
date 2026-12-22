@@ -1,6 +1,8 @@
 import * as store from './store.js';
 import { el, dollars, toCents, shortDate, dayDate, clock } from './dom.js';
-import { today, hoursBetween, shiftPay, paycheck, groupByPeriod } from './pay.js';
+import {
+  HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, groupByPeriod,
+} from './pay.js';
 import { scanReceipt } from './scan.js';
 
 const root = document.getElementById('app');
@@ -173,34 +175,6 @@ function backupButton(className) {
   return [button, status];
 }
 
-// Rates ----------------------------------------------------------------------
-
-function ratesForm(after) {
-  const wage = el('input', { type: 'text', inputMode: 'decimal', value: account.wage === null ? '' : (account.wage / 100).toFixed(2) });
-  const tipOut = el('input', { type: 'text', inputMode: 'decimal', value: account.tipOutPercent ?? '' });
-  const form = el('form', {},
-    field('Hourly wage on tipped shifts ($)', wage, 'It’s on your pay stub or offer letter.'),
-    field('Tip-out (% of your net sales)', tipOut, 'The share of your sales that goes to other staff. Enter 0 if there’s none.'),
-    el('button', { type: 'submit', className: 'main' }, 'Save rates'));
-  return submitting(form, async () => {
-    const cents = toCents(wage.value);
-    const percent = Number(tipOut.value.replace('%', '').trim() || NaN);
-    if (cents === null || cents > 100000) throw new Error('Enter your hourly wage as a dollar amount.');
-    if (!(percent >= 0 && percent <= 100)) throw new Error('Enter the tip-out as a percent from 0 to 100.');
-    store.saveRates(cents, percent);
-    refresh();
-    after();
-  });
-}
-
-function ratesScreen() {
-  show(
-    el('header', { className: 'intro' },
-      el('h1', {}, 'Set your pay rates'),
-      el('p', {}, 'Your estimates use these. You can change them later, and shifts you’ve already saved keep their old rates.')),
-    el('section', { className: 'slip' }, ratesForm(homeScreen)));
-}
-
 // Home -----------------------------------------------------------------------
 
 function line(label, value, className) {
@@ -256,7 +230,7 @@ function homeScreen() {
           el('span', { className: 'amount' }, dollars(paycheck(p.shifts).paycheck))),
         shiftList(p.shifts)))),
     el('p', { className: 'note' },
-      'These are estimates. They leave out federal and state income tax and anything else your employer takes out. This site isn’t made by or connected to KPOT.'));
+      `These are estimates, using ${dollars(HOURLY_WAGE)} an hour and a tip-out of ${TIP_OUT_PERCENT}% of your net sales. They leave out federal and state income tax and anything else your employer takes out. This site isn’t made by or connected to KPOT.`));
 }
 
 // Scanning -------------------------------------------------------------------
@@ -323,9 +297,6 @@ function shiftScreen(shift, scan, message) {
     row('wage', 'Training pay per hour ($)'));
   const preview = el('p', { className: 'result', role: 'status' });
 
-  const rates = () => (shift.kind === 'tipped' ? shift
-    : { wage: account.wage, tipOutPercent: account.tipOutPercent });
-
   function read() {
     const isTraining = training.checked;
     const amount = name => (isTraining ? 0 : toCents(inputs[name].value));
@@ -339,8 +310,7 @@ function shiftScreen(shift, scan, message) {
       netSales: amount('netSales'),
       cardTips: amount('cardTips'),
       cashTips: amount('cashTips'),
-      wage: isTraining ? toCents(inputs.wage.value) : rates().wage,
-      tipOutPercent: isTraining ? 0 : rates().tipOutPercent,
+      ...(isTraining && { wage: toCents(inputs.wage.value) }),
     };
   }
 
@@ -363,7 +333,7 @@ function shiftScreen(shift, scan, message) {
     const pay = shiftPay(s);
     preview.textContent = s.kind === 'training'
       ? `${s.hours} hours at ${dollars(s.wage)} makes ${dollars(pay.total)}.`
-      : `${dollars(pay.tips)} tips, minus ${dollars(pay.tipOut)} tip-out, plus ${dollars(pay.wages)} wages makes ${dollars(pay.total)}.`;
+      : `${dollars(pay.tips)} tips, minus ${dollars(pay.tipOut)} tip-out (${TIP_OUT_PERCENT}% of net sales), plus ${dollars(pay.wages)} wages (${s.hours} hours at ${dollars(HOURLY_WAGE)}) makes ${dollars(pay.total)}.`;
   }
   const fillHours = () => {
     const hours = hoursBetween(inputs.start.value, inputs.end.value);
@@ -461,8 +431,6 @@ function settingsScreen() {
   show(
     el('header', { className: 'bar' }, el('h1', {}, 'Settings'),
       el('button', { className: 'quiet', onclick: homeScreen }, 'Back')),
-    el('section', { className: 'slip' }, el('h2', {}, 'Pay rates'),
-      el('p', { className: 'note' }, 'New rates apply to shifts you add from now on.'), ratesForm(homeScreen)),
     el('section', { className: 'slip' }, el('h2', {}, 'Backup'),
       el('p', { className: 'note' }, 'Your shifts are only on this phone. A backup file lets you move them to another one. Anyone who has the file can read it.'),
       backupButton('main'),
@@ -484,8 +452,7 @@ function settingsScreen() {
 
 function open() {
   refresh();
-  if (account.wage === null || account.tipOutPercent === null) ratesScreen();
-  else homeScreen();
+  homeScreen();
 }
 
 function begin() {

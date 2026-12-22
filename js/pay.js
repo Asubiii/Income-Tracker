@@ -6,6 +6,10 @@ const A_PERIOD_END = '2026-12-20'; // KPOT pay periods end every other Sunday
 const PAYDAY_AFTER = 5; // paid the Friday after
 const PAST_AFTER = 8; // moves to past paychecks the Monday after payday
 
+// The same for everyone. Changing these also changes the estimates for past shifts.
+export const HOURLY_WAGE = 400; // cents
+export const TIP_OUT_PERCENT = 6; // of total net sales
+
 // Employee share, set by federal law.
 export const SOCIAL_SECURITY = 0.062;
 export const MEDICARE = 0.0145;
@@ -27,9 +31,12 @@ export function hoursBetween(start, end) {
 }
 
 export function shiftPay(shift) {
-  const wages = Math.round(shift.hours * shift.wage);
-  if (shift.kind === 'training') return { wages, tipOut: 0, tips: 0, total: wages };
-  const tipOut = Math.round((shift.netSales * shift.tipOutPercent) / 100);
+  if (shift.kind === 'training') {
+    const wages = Math.round(shift.hours * shift.wage);
+    return { wages, tipOut: 0, tips: 0, total: wages };
+  }
+  const wages = Math.round(shift.hours * HOURLY_WAGE);
+  const tipOut = Math.round((shift.netSales * TIP_OUT_PERCENT) / 100);
   const tips = shift.cardTips + shift.cashTips;
   return { wages, tipOut, tips, total: tips - tipOut + wages };
 }

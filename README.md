@@ -10,15 +10,14 @@ check the numbers, and see an estimated paycheck for each pay period.
 
 ## How the estimate works
 
-- Shift total = card tips + cash tips − tip-out (% of total net sales) + hours × wage
+- Shift total = card tips + cash tips − tip-out (% of total net sales) + hours × hourly wage
+- The hourly wage is $4.00 and the tip-out is 6%, the same for everyone. Both are at the top
+  of `js/pay.js`. Training shifts use the hourly pay typed in for them.
 - Card tips include the gratuity under Total Credit Payments.
 - Estimated paycheck = shift totals − cash tips − Social Security (6.2%) − Medicare (1.45%)
 - Income tax isn't included.
 - Pay periods are two weeks, end on a Sunday, and pay the Friday after. The dates are at
   the top of `js/pay.js`.
-
-Each person enters their own wage and tip-out. A saved shift keeps the rates it was saved
-with, so a raise doesn't change old shifts.
 
 ## Keeping your shifts
 

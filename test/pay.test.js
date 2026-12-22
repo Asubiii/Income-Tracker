@@ -4,11 +4,15 @@ import { hoursBetween, shiftPay, paycheck, periodFor, groupByPeriod } from '../j
 
 const shift = {
   date: '2026-12-09', kind: 'tipped', hours: 5, netSales: 50000,
-  cardTips: 9000, cashTips: 500, wage: 400, tipOutPercent: 6,
+  cardTips: 9000, cashTips: 500,
 };
 
 test('a tipped shift is tips minus tip-out plus wages', () => {
   assert.deepEqual(shiftPay(shift), { wages: 2000, tipOut: 3000, tips: 9500, total: 8500 });
+});
+
+test('every tipped shift uses the same rates, even one saved with others', () => {
+  assert.equal(shiftPay({ ...shift, wage: 500, tipOutPercent: 5 }).total, 8500);
 });
 
 test('a training shift is only hours times pay', () => {
