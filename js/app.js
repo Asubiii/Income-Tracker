@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { el, dollars, toCents, shortDate, dayDate } from './dom.js';
 import {
-  HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, listPeriods, periodDays, periodFor,
+  HOURLY_WAGE, TIP_OUT_PERCENT, TRAINING_WAGE, TRAINING_HOURS, today, hoursBetween, shiftPay, paycheck, listPeriods, periodDays, periodFor,
 } from './pay.js';
 import { scanReceipt } from './scan.js';
 import { isComplete, isUnreadable } from './parse.js';
@@ -272,7 +272,7 @@ function about() {
   return el('footer', { className: 'about' },
     el('h2', {}, 'About'),
     part('Receipt photos', CAMERA_TIP),
-    part('Shift total', `Card tips, gratuity and cash tips, minus a ${TIP_OUT_PERCENT}% tip-out on total net sales, plus ${dollars(HOURLY_WAGE)} an hour. Training shifts are hours times training pay.`),
+    part('Shift total', `Card tips, gratuity and cash tips, minus a ${TIP_OUT_PERCENT}% tip-out on total net sales, plus ${dollars(HOURLY_WAGE)} an hour. Training shifts are ${dollars(TRAINING_WAGE)} an hour.`),
     part('Paycheck', 'An estimate: everything you earned, minus what’s turned on in the \u22ee menu. Cash tips come out because you already have them. Social Security is 6.2% and Medicare is 1.45%.'),
     part('Income tax', 'Maryland tax is 4.75%, after the standard deduction and one exemption. County tax is for people who live in Montgomery County: 3.2%, or 2.7% to 3.3% for paydays from January 2027. Federal tax assumes you’re single with nothing extra on your W-4. Many tips can be deducted from it when you file, so turn it off if KPOT doesn’t take it out of your checks.'),
     part('Calendar', `Green days have a saved shift and red days are missing one. ${account.schedule
@@ -509,7 +509,6 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
   const editing = Boolean(shift.id);
   const money = cents => (cents === null || cents === undefined ? '' : (cents / 100).toFixed(2));
   const from = (key, scanned) => (scan ? scanned.value : shift[key]);
-  const wasTraining = shift.kind === 'training';
 
   const inputs = {
     date: el('input', { type: 'date', max: today(), value: (scan ? scan.date.value : shift.date) || '' }),
@@ -519,9 +518,8 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
     netSales: amountInput(money(from('netSales', scan?.netSales))),
     cardTips: amountInput(money(from('cardTips', scan?.cardTips))),
     cashTips: amountInput(money(from('cashTips', scan?.cashTips))),
-    wage: amountInput(wasTraining ? money(shift.wage) : ''),
   };
-  const training = el('input', { type: 'checkbox', checked: wasTraining });
+  const training = el('input', { type: 'checkbox', checked: shift.kind === 'training' });
 
   // Fields the scan couldn't confirm are marked until the person changes them.
   const checks = scan ? {
@@ -542,7 +540,6 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
   const tipped = el('div', { className: 'group' },
     row('netSales', 'Total net sales'),
     el('div', { className: 'pair' }, row('cardTips', 'Card tips + gratuity'), row('cashTips', 'Cash tips')));
-  const trainingWage = row('wage', 'Pay per hour');
   const total = el('output', { className: 'total' });
 
   function read() {
@@ -558,7 +555,6 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
       netSales: amount('netSales'),
       cardTips: amount('cardTips'),
       cashTips: amount('cashTips'),
-      ...(isTraining && { wage: toCents(inputs.wage.value) }),
     };
   }
 
@@ -569,13 +565,11 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
     if (s.netSales === null) return 'Enter total net sales as a dollar amount.';
     if (s.cardTips === null) return 'Enter card tips as a dollar amount.';
     if (s.cashTips === null) return 'Enter cash tips as a dollar amount, or 0.';
-    if (s.wage === null) return 'Enter the training pay per hour.';
     return '';
   }
 
   function update() {
     tipped.hidden = training.checked;
-    trainingWage.hidden = !training.checked;
     const s = read();
     if (problemWith(s)) { total.replaceChildren(); return; }
     const pay = shiftPay(s);
@@ -589,14 +583,27 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
     const hours = hoursBetween(inputs.start.value, inputs.end.value);
     if (hours !== null) inputs.hours.value = hours;
   };
+  // Ticking "Training shift" fills in the usual hours if there are none. Unticking takes them out.
+  let filledHours = false;
+  const fillTraining = () => {
+    const hours = inputs.hours.value.trim();
+    if (training.checked && !hours) {
+      inputs.hours.value = TRAINING_HOURS;
+      filledHours = true;
+    } else if (!training.checked && filledHours && hours === String(TRAINING_HOURS) && !inputs.end.value) {
+      inputs.hours.value = '';
+    }
+  };
   if (!editing) fillHours();
+  fillTraining();
+  training.addEventListener('input', fillTraining);
   inputs.start.addEventListener('input', fillHours);
   inputs.end.addEventListener('input', fillHours);
 
   const form = el('form', { oninput: update },
     el('div', { className: 'pair' }, row('date', 'Date'), row('hours', 'Hours')),
     el('div', { className: 'pair' }, row('start', 'Start'), row('end', 'End')),
-    tipped, trainingWage,
+    tipped,
     el('label', { className: 'tick' }, training, 'Training shift'),
     total,
     el('button', { type: 'submit', className: 'main' }, editing ? 'Save changes' : 'Save shift'));

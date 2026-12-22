@@ -151,11 +151,10 @@ export function readBackup(text) {
     const ok = s && typeof s.id === 'string' && /^[0-9a-f]{24}$/.test(s.id) && isDate(s.date) &&
       ['tipped', 'training'].includes(s.kind) && time(s.start) && time(s.end) &&
       typeof s.hours === 'number' && s.hours > 0 && s.hours <= 24 &&
-      [s.netSales, s.cardTips, s.cashTips].every(cents) && (s.kind === 'tipped' || cents(s.wage));
+      [s.netSales, s.cardTips, s.cashTips].every(cents);
     if (!ok) throw bad;
-    const { id, date, kind, start, end, hours, netSales, cardTips, cashTips, wage } = s;
-    const shift = { id, date, kind, start, end, hours, netSales, cardTips, cashTips };
-    return kind === 'training' ? { ...shift, wage } : shift;
+    const { id, date, kind, start, end, hours, netSales, cardTips, cashTips } = s;
+    return { id, date, kind, start, end, hours, netSales, cardTips, cashTips };
   });
   return {
     username: typeof data.username === 'string' ? data.username.slice(0, 20) : '',

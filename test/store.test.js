@@ -56,7 +56,7 @@ test('damaged or unrelated files are refused', () => {
   const good = JSON.parse(store.makeBackup(store.load()));
   const withShift = change => JSON.stringify({ ...good, shifts: [{ ...good.shifts[0], ...change }] });
   for (const text of ['', 'null', '{}', '[]', withShift({ date: '2026-02-31' }),
-    withShift({ cardTips: '17000' }), withShift({ hours: 99 }), withShift({ kind: 'training' }), withShift({ id: '<b>' })]) {
+    withShift({ cardTips: '17000' }), withShift({ hours: 99 }), withShift({ kind: 'other' }), withShift({ id: '<b>' })]) {
     assert.throws(() => store.readBackup(text), /isn’t a Tip Tracker backup/, text);
   }
 });

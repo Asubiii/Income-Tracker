@@ -8,6 +8,8 @@ const PAST_AFTER = 8; // moves to past paychecks the Monday after payday
 
 // The same for everyone. Changing these also changes the estimates for past shifts.
 export const HOURLY_WAGE = 400; // cents
+export const TRAINING_WAGE = 1600; // cents, with no tips or tip-out
+export const TRAINING_HOURS = 5; // filled in when a training shift has no times
 export const TIP_OUT_PERCENT = 6; // of total net sales
 
 // Employee share, set by federal law.
@@ -55,7 +57,7 @@ export function hoursBetween(start, end) {
 
 export function shiftPay(shift) {
   if (shift.kind === 'training') {
-    const wages = Math.round(shift.hours * shift.wage);
+    const wages = Math.round(shift.hours * TRAINING_WAGE);
     return { wages, tipOut: 0, tips: 0, total: wages };
   }
   const wages = Math.round(shift.hours * HOURLY_WAGE);

@@ -14,8 +14,8 @@ check the numbers, and see an estimated paycheck for each pay period.
 ## How the estimate works
 
 - Shift total = card tips + cash tips − tip-out (% of total net sales) + hours × hourly wage
-- The hourly wage is $4.00 and the tip-out is 6%, the same for everyone. Both are at the top
-  of `js/pay.js`. Training shifts use the hourly pay typed in for them.
+- The hourly wage is $4.00 and the tip-out is 6%, the same for everyone. Training shifts
+  are $16.00 an hour with no tips. All of these are at the top of `js/pay.js`.
 - Card tips include the gratuity under Total Credit Payments.
 - Estimated paycheck = everything earned, minus the deductions turned on in the ⋮ menu: tip-out,
   Social Security (6.2%), Medicare (1.45%), Maryland tax, Montgomery County tax, federal tax

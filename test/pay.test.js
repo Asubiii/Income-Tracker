@@ -15,8 +15,9 @@ test('every tipped shift uses the same rates, even one saved with others', () =>
   assert.equal(shiftPay({ ...shift, wage: 500, tipOutPercent: 5 }).total, 8500);
 });
 
-test('a training shift is only hours times pay', () => {
-  assert.equal(shiftPay({ ...shift, kind: 'training', wage: 1600 }).total, 8000);
+test('a training shift is only hours times $16, even one saved with other pay', () => {
+  assert.equal(shiftPay({ ...shift, kind: 'training' }).total, 8000);
+  assert.equal(shiftPay({ ...shift, kind: 'training', wage: 1500 }).total, 8000);
 });
 
 test('a small paycheck has payroll tax but no income tax', () => {
@@ -46,7 +47,7 @@ test('a payday in 2027 uses the 2027 rates', () => {
 });
 
 test('a second bracket only applies to the pay above the first', () => {
-  const { amounts } = paycheck([{ ...shift, kind: 'training', hours: 100, wage: 3000 }], '2027-01-08');
+  const { amounts } = paycheck([{ ...shift, kind: 'training', hours: 187.5 }], '2027-01-08');
   assert.equal(amounts.county, Math.round((5000000 * 0.027 + (7800000 - 660000 - 5000000) * 0.03) / 26));
 });
 
