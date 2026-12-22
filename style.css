@@ -1,12 +1,12 @@
 /* One font, four text sizes (14, 17, 22, 40) and one spacing scale (4, 8, 16, 24). */
 :root {
   color-scheme: light dark;
-  --page: #f1f3f4;
+  --page: #dfe5e6;
   --card: #ffffff;
   --ink: #1b2224;
-  --soft: #5a6568;
-  --line: #d5dadc;
-  --red: #b3261e;
+  --soft: #566165;
+  --line: #b9c3c5;
+  --red: #a8261c;
   --on-red: #ffffff;
   --green: #1f6e3f;
   --on-green: #ffffff;
@@ -15,11 +15,11 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #121617;
-    --card: #1e2426;
+    --page: #14191b;
+    --card: #20282b;
     --ink: #edf1f1;
     --soft: #a3afb2;
-    --line: #3a4447;
+    --line: #465256;
     --red: #f0806f;
     --on-red: #26100c;
     --green: #6cc48d;
@@ -50,7 +50,17 @@ main {
   padding: max(8px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
 }
 main, .card, form, .group { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.card { background: var(--card); border-radius: 12px; padding: 16px; }
+.card { background: var(--card); padding: 16px; }
+
+/* The main card is a torn-off receipt: square corners and a zigzag bottom edge. */
+section.card {
+  --tooth: 8px;
+  padding-bottom: calc(16px + var(--tooth));
+  -webkit-mask: linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from 135deg at 50% 0, #0000 90deg, #000 0) bottom / calc(2 * var(--tooth)) var(--tooth) repeat-x;
+  mask: linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from 135deg at 50% 0, #0000 90deg, #000 0) bottom / calc(2 * var(--tooth)) var(--tooth) repeat-x;
+}
 .bar { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .photo { display: grid; gap: 8px; text-align: center; }
@@ -59,7 +69,7 @@ main, .card, form, .group { display: grid; gap: 16px; grid-template-columns: min
 /* Buttons: one filled style and one text style. */
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .main, .link { display: grid; place-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
-.main { width: 100%; min-height: 48px; border-radius: 12px; background: var(--red); color: var(--on-red); }
+.main { width: 100%; min-height: 48px; border-radius: 4px; background: var(--red); color: var(--on-red); }
 .main:disabled { opacity: 0.6; }
 .link { color: var(--red); }
 :focus-visible, .main:focus-within, .link:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -78,7 +88,7 @@ input:not([type=checkbox], [type=file]) {
   color: inherit;
   background: var(--card);
   border: 1px solid var(--soft);
-  border-radius: 8px;
+  border-radius: 4px;
   -webkit-appearance: none;
   appearance: none;
 }
@@ -88,7 +98,7 @@ input:not([type=checkbox], [type=file]) {
 .flag { padding: 0 8px; border-radius: 4px; background: var(--mark); color: var(--on-mark); }
 .tick { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .tick input { width: 20px; height: 20px; accent-color: var(--red); }
-.total { display: grid; gap: 4px; }
+.total { display: grid; gap: 4px; padding-top: 16px; border-top: 1px dashed var(--line); }
 .problem { color: var(--red); }
 .problem:empty, .total:empty, [role=status]:empty { display: none; }
 
@@ -101,7 +111,7 @@ input:not([type=checkbox], [type=file]) {
   display: grid;
   align-content: center;
   height: 48px;
-  border-radius: 8px;
+  border-radius: 4px;
   line-height: 1.2;
 }
 .mark { font-size: 14px; }
@@ -111,7 +121,7 @@ input:not([type=checkbox], [type=file]) {
 .ahead { color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* Lists and folded sections */
-.rows { list-style: none; padding: 0; border-bottom: 1px solid var(--line); }
+.rows { list-style: none; padding: 0; border-bottom: 1px dashed var(--line); }
 .line { display: flex; justify-content: space-between; gap: 16px; width: 100%; }
 .rows .line { align-items: center; min-height: 44px; }
 dl .line { color: var(--soft); }
