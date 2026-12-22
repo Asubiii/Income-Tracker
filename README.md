@@ -6,6 +6,7 @@ check the numbers, and see an estimated paycheck for each pay period.
 - Everyone makes their own account with a username and a 4-digit code.
 - Take the photo in the phone's Camera app and pick it from the photo library. On iPhones,
   "Take Photo" inside a website gives a softer picture that often can't be read.
+- Pick several receipt photos at once to add many shifts together.
 - Receipt photos are read on the phone. They are never uploaded or saved.
 - Shifts are saved only in the browser they were entered in. There is no server, and
   nobody else gets a copy.
@@ -20,6 +21,17 @@ check the numbers, and see an estimated paycheck for each pay period.
 - Income tax isn't included.
 - Pay periods are two weeks, end on a Sunday, and pay the Friday after. The dates are at
   the top of `js/pay.js`.
+
+## Google Calendar
+
+Connecting Google Calendar reads the 7shifts calendar in it, so only missed work days are
+marked red, and a new shift starts with its scheduled times. Access is view-only, lasts an
+hour, and goes straight from the browser to Google. Only the work days and times are kept,
+on the phone. To take access away, use https://myaccount.google.com/permissions.
+
+It needs a Google Cloud project with the Google Calendar API turned on and an OAuth client of
+type "Web application". Its redirect URI is the site's exact address, with the last slash.
+Put the client ID in `js/calendar.js`. While that's empty, the calendar option is hidden.
 
 ## Keeping your shifts
 

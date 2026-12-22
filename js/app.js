@@ -4,11 +4,13 @@ import {
   HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, listPeriods, periodDays, periodFor,
 } from './pay.js';
 import { scanReceipt } from './scan.js';
-import { isUnreadable } from './parse.js';
+import { isComplete, isUnreadable } from './parse.js';
+import * as calendar from './calendar.js';
 
 const root = document.getElementById('app');
 let account = null;
 let receiptUrl = null;
+let answer = null; // from Google, waiting for the account to open
 let viewing = null; // end date of the pay period on screen, or null for the current one
 const BACKUP_REMINDER = 4; // changes since the last backup
 
@@ -185,21 +187,21 @@ function line(label, value) {
   return el('div', { className: 'line' }, el('dt', {}, label), el('dd', {}, value));
 }
 
-// Two rows of seven days: green when a shift is saved, red when a past day has none.
-function calendar(period) {
-  const says = { saved: 'shift saved', empty: 'no shift saved', ahead: 'not over yet' };
-  const marks = { saved: '\u2713', empty: '\u2715', ahead: '' };
+// Two rows of seven days: green when a shift is saved, red when one is missing.
+function dayGrid(period) {
+  const says = { saved: 'shift saved', empty: 'no shift saved', off: 'day off', planned: 'scheduled', ahead: 'not over yet' };
+  const marks = { saved: '\u2713', empty: '\u2715' };
   return el('div', { className: 'calendar' },
     ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(name =>
       el('span', { className: 'small', 'aria-hidden': 'true' }, name)),
-    periodDays(period, today()).map(({ date, shifts, state }) => {
+    periodDays(period, today(), account.schedule).map(({ date, shifts, state }) => {
       const content = [
         el('span', {}, String(Number(date.slice(8)))),
-        el('span', { className: 'mark' }, marks[state]),
+        el('span', { className: 'mark' }, marks[state] || ''),
       ];
       const label = { className: `day ${state}`, 'aria-label': `${dayDate(date)}, ${says[state]}` };
       return date > today() ? el('span', { ...label, role: 'img' }, content)
-        : el('button', { ...label, type: 'button', onclick: () => shiftScreen(shifts[0] || { date }) }, content);
+        : el('button', { ...label, type: 'button', onclick: () => shiftScreen(shifts[0] || planned(date)) }, content);
     }));
 }
 
@@ -224,7 +226,15 @@ function about() {
     part('Receipt photos', CAMERA_TIP),
     part('Shift total', `Card tips, gratuity and cash tips, minus a ${TIP_OUT_PERCENT}% tip-out on total net sales, plus ${dollars(HOURLY_WAGE)} an hour. Training shifts are hours times training pay.`),
     part('Paycheck', 'An estimate: your shift totals, minus cash tips you already have, Social Security (6.2%) and Medicare (1.45%). Income tax isn’t taken out.'),
+    part('Calendar', `Green days have a saved shift and red days are missing one. ${account.schedule
+      ? 'Days off stay gray, going by your 7shifts calendar.' : 'Days off are red too.'}`),
     part('Pay periods', 'Two weeks ending on a Sunday, paid the following Friday.'));
+}
+
+// A new shift for a day, with the calendar's times when it has them.
+function planned(date) {
+  const day = account.schedule?.days.find(d => d.date === date);
+  return { date, ...(day && { start: day.start, end: day.end, kind: day.training ? 'training' : 'tipped' }) };
 }
 
 const STAGES = { current: 'Current paycheck', upcoming: 'Upcoming paycheck', past: 'Past paycheck' };
@@ -248,13 +258,48 @@ function homeScreen() {
           small(`${shortDate(period.start)} – ${shortDate(period.end)}, paid ${shortDate(period.payday)}`)),
         arrow(1, '\u203a', 'Later pay period')),
       el('p', { className: 'figure' }, dollars(paycheck(period.shifts).paycheck)),
-      calendar(period),
+      dayGrid(period),
       details(period)),
-    photoPicker('Choose receipt photo'),
+    photoPicker('Choose receipt photos'),
     el('div', { className: 'links' },
       link('Type it in', () => shiftScreen({})),
+      calendar.isAvailable() && calendarIsOld() &&
+        link(account.schedule ? 'Update calendar' : 'Connect calendar', calendar.connect),
       account.unsaved >= BACKUP_REMINDER && backupButton('link'))),
   about());
+}
+
+// Google Calendar ------------------------------------------------------------
+
+const WEEK = 7 * 86400000;
+const calendarIsOld = () => !account.schedule || Date.parse(today()) - Date.parse(account.schedule.updated) >= WEEK;
+
+async function calendarScreen({ token, error }) {
+  show(bar('Google Calendar'), el('p', { role: 'status' }, 'Reading your shifts'), el('div', { className: 'progress' }));
+  try {
+    if (error) throw new Error(error);
+    store.saveSchedule(await calendar.readSchedule(token));
+    refresh();
+    homeScreen();
+  } catch (problem) {
+    if (problem instanceof store.SignedOut) return expired();
+    show(bar('Google Calendar', 'Cancel', homeScreen),
+      el('p', { role: 'alert' }, problem.message),
+      el('button', { type: 'button', className: 'main', onclick: calendar.connect }, 'Try again'));
+  }
+}
+
+function calendarSettings() {
+  const { schedule } = account;
+  return el('details', { className: 'card' }, el('summary', {}, 'Google Calendar'), el('div', { className: 'group' },
+    small(schedule ? `Last updated ${shortDate(schedule.updated)}.`
+      : 'Uses your 7shifts calendar to mark the days you worked. Only the days and times are kept, on this phone.'),
+    el('button', { type: 'button', className: 'main', onclick: calendar.connect }, schedule ? 'Update calendar' : 'Connect calendar'),
+    schedule && link('Disconnect', () => {
+      store.saveSchedule(null);
+      refresh();
+      settingsScreen();
+    })));
 }
 
 // Scanning -------------------------------------------------------------------
@@ -264,8 +309,10 @@ function homeScreen() {
 const CAMERA_TIP = 'Take the photo in your Camera app, then choose it here. “Take Photo” on this site comes out blurry.';
 
 function photoPicker(label) {
-  const picker = el('input', { type: 'file', accept: 'image/*', className: 'hidden', onchange: () => {
-    if (picker.files[0]) scanScreen(picker.files[0]);
+  const picker = el('input', { type: 'file', accept: 'image/*', multiple: true, className: 'hidden', onchange: () => {
+    const files = [...picker.files];
+    if (files.length === 1) scanScreen(files[0]);
+    else if (files.length) importScreen(files);
   } });
   return el('label', { className: 'main' }, picker, label);
 }
@@ -287,7 +334,7 @@ async function scanScreen(file) {
     status,
     el('div', { className: 'progress' }));
   try {
-    const scan = await scanReceipt(file, text => { status.textContent = text; });
+    const scan = withSchedule(await scanReceipt(file, text => { status.textContent = text; }));
     if (cancelled) return;
     if (isUnreadable(scan)) unreadableScreen(scan);
     else shiftScreen({}, scan);
@@ -298,9 +345,106 @@ async function scanScreen(file) {
   }
 }
 
+// When the receipt's times couldn't be read, the calendar's are offered to check.
+function withSchedule(scan) {
+  const day = !scan.times.start && account.schedule?.days.find(d => d.date === scan.date.value);
+  return day ? { ...scan, times: { start: day.start, end: day.end, sure: false } } : scan;
+}
+
+// Several receipts at once: read them all, then one list to save or check.
+async function importScreen(files) {
+  const title = el('p', { role: 'status' });
+  const status = el('p', { className: 'small' }, 'Opening your photos');
+  let cancelled = false;
+  show(
+    bar('Reading receipts', 'Cancel', () => { cancelled = true; homeScreen(); }),
+    title, el('div', { className: 'progress' }), status);
+  // Keeps the screen on, since a locked phone stops reading. Not every browser can.
+  const awake = await navigator.wakeLock?.request('screen').catch(() => null);
+  const items = [];
+  for (const [i, file] of files.entries()) {
+    if (cancelled) break;
+    title.textContent = `Receipt ${i + 1} of ${files.length}`;
+    try {
+      items.push({ scan: withSchedule(await scanReceipt(file, text => { status.textContent = text; })) });
+    } catch (error) {
+      console.error(error);
+      items.push({ problem: error.message });
+    }
+  }
+  awake?.release().catch(() => {});
+  if (!cancelled) importList(items);
+}
+
+function shiftFrom(scan) {
+  const { start, end } = scan.times;
+  return {
+    date: scan.date.value, kind: 'tipped', start, end, hours: hoursBetween(start, end),
+    netSales: scan.netSales.value, cardTips: scan.cardTips.value, cashTips: scan.cashTips.value,
+  };
+}
+
+// "ready" can be saved as read. "check" needs a look first, also when the day already
+// has a different shift. "others" are the shifts from receipts higher up in the list.
+function importState({ scan, done }, others) {
+  if (done) return 'saved';
+  if (!scan) return 'unread';
+  const same = s => s.date === scan.date.value && ['netSales', 'cardTips', 'cashTips'].every(key => s[key] === scan[key].value);
+  if (account.shifts.some(same)) return 'saved';
+  if (others.some(same)) return 'repeat';
+  const sameDay = [...account.shifts, ...others].filter(s => s.date === scan.date.value);
+  if (isUnreadable(scan)) return 'unread';
+  return isComplete(scan) && !scan.otherTips && !sameDay.length ? 'ready' : 'check';
+}
+
+function importList(items) {
+  const says = { saved: 'Saved', repeat: 'Same receipt', unread: 'Too blurry', check: 'Check' };
+  const found = [];
+  const states = items.map(item => {
+    const state = importState(item, found);
+    if (state === 'ready') found.push(shiftFrom(item.scan));
+    return state;
+  });
+  const ready = items.filter((item, i) => states[i] === 'ready');
+  const back = () => importList(items);
+  const problem = el('p', { className: 'problem', role: 'alert' });
+  const save = () => {
+    try {
+      ready.forEach(item => {
+        store.saveShift(shiftFrom(item.scan));
+        item.done = true;
+      });
+      refresh();
+      if (states.some(s => s === 'check' || s === 'unread')) back();
+      else homeScreen();
+    } catch (error) {
+      if (error instanceof store.SignedOut) { expired(); return; }
+      problem.textContent = error.message;
+    }
+  };
+  show(
+    bar('Receipts', 'Done', homeScreen),
+    card(
+      el('ul', { className: 'rows' }, items.map((item, i) => {
+        const { scan } = item;
+        const row = [
+          el('span', {}, scan?.date.value ? dayDate(scan.date.value) : `Receipt ${i + 1}`),
+          el('span', { className: states[i] === 'check' || states[i] === 'unread' ? 'flag' : '' },
+            says[states[i]] || dollars(shiftPay(shiftFrom(scan)).total)),
+        ];
+        return el('li', {}, states[i] === 'saved' || states[i] === 'repeat' ? el('div', { className: 'line' }, row)
+          : el('button', { type: 'button', className: 'line', onclick: () =>
+            shiftScreen({}, scan, item.problem, saved => { if (saved) item.done = true; back(); }) }, row));
+      })),
+      problem,
+      ready.length > 0 && el('button', { type: 'button', className: 'main', onclick: save }, `Save ${count(ready.length)}`)),
+    states.some(s => s === 'check' || s === 'unread') && small('Tap a yellow one to check it or type it in.'));
+}
+
 // Add, check or edit a shift -------------------------------------------------
 
-function shiftScreen(shift, scan, message) {
+// "leave" is told whether the shift was saved. Without it, both ways out go home.
+function shiftScreen(shift, scan, message, leave = homeScreen) {
   const editing = Boolean(shift.id);
   const money = cents => (cents === null || cents === undefined ? '' : (cents / 100).toFixed(2));
   const from = (key, scanned) => (scan ? scanned.value : shift[key]);
@@ -405,7 +549,7 @@ function shiftScreen(shift, scan, message) {
     store.saveShift(s);
     refresh();
     viewing = periodFor(s.date).end;
-    homeScreen();
+    leave(true);
   });
 
   let removing = false;
@@ -426,7 +570,7 @@ function shiftScreen(shift, scan, message) {
   const unsure = Object.values(checks).some(sure => !sure);
   const image = scan && scan.image && URL.createObjectURL(scan.image);
   show(
-    bar(editing ? 'Edit shift' : scan ? 'Check shift' : 'Add shift', 'Cancel', homeScreen),
+    bar(editing ? 'Edit shift' : scan ? 'Check shift' : 'Add shift', 'Cancel', () => leave(false)),
     message && el('p', { role: 'alert' }, message),
     scan && el('p', {}, unsure ? 'Compare the yellow boxes with your receipt.' : 'Compare these with your receipt.'),
     scan && scan.otherTips > 0 && el('p', {},
@@ -473,6 +617,7 @@ function settingsScreen() {
         refresh();
         homeScreen();
       })),
+    calendar.isAvailable() && calendarSettings(),
     el('details', { className: 'card' }, el('summary', {}, 'Change code'), pinForm),
     el('details', { className: 'card' }, el('summary', {}, 'Delete account'), deleteForm),
     link(`Sign out ${account.username}`, () => {
@@ -488,11 +633,18 @@ function settingsScreen() {
 function open() {
   viewing = null;
   refresh();
-  homeScreen();
+  if (!answer) return homeScreen();
+  const reply = answer;
+  answer = null;
+  calendarScreen(reply);
 }
 
 function begin() {
   try {
+    if (location.hash) {
+      answer = calendar.takeAnswer(location.hash);
+      history.replaceState(null, '', location.pathname); // keeps access out of the history
+    }
     if (store.isSignedIn()) open();
     else if (store.hasAccounts()) signInScreen();
     else signUpScreen();

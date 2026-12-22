@@ -53,12 +53,16 @@ export function periodFor(date) {
 }
 
 // Every day of a period, Monday first, with the shifts saved for it. A day without a
-// shift is only "empty" once it is over.
-export function periodDays(period, now) {
+// shift is only "empty" once it is over and, with a schedule, only if it was a work day.
+export function periodDays(period, now, schedule) {
   return Array.from({ length: PERIOD_DAYS }, (_, i) => {
     const date = toDate(toDay(period.start) + i);
     const shifts = period.shifts.filter(s => s.date === date);
-    const state = shifts.length ? 'saved' : date < now ? 'empty' : 'ahead';
+    const known = schedule && date >= schedule.from && date <= schedule.to;
+    const working = known && schedule.days.some(d => d.date === date);
+    const state = shifts.length ? 'saved'
+      : date < now ? (known && !working ? 'off' : 'empty')
+        : working ? 'planned' : 'ahead';
     return { date, shifts, state };
   });
 }

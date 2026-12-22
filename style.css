@@ -106,7 +106,8 @@ input:not([type=checkbox], [type=file]) {
 .mark:empty { display: none; }
 .saved { background: var(--green-fill); color: var(--on-fill); }
 .empty { background: var(--red-fill); color: var(--on-fill); }
-.ahead { color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); }
+.planned { box-shadow: inset 0 0 0 1px var(--ink); }
+.ahead, .off { color: var(--soft); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* Lists and folded sections */
 .rows { list-style: none; padding: 0; border-bottom: 1px dashed var(--line); }
@@ -119,7 +120,6 @@ summary::-webkit-details-marker { display: none; }
 summary::after { content: "+"; font-size: 22px; line-height: 1; color: var(--red); }
 details[open] > summary::after { content: "\2212"; }
 details[open] > summary { margin-bottom: 8px; }
-details .small { margin-top: 8px; }
 details.card { display: block; }
 details img { display: block; width: 100%; }
 

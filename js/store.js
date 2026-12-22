@@ -98,6 +98,9 @@ export const deleteShift = id => change(account => {
   account.unsaved += 1;
 });
 
+// Work days from Google Calendar, or null to forget them. Not part of backups.
+export const saveSchedule = schedule => change(account => { account.schedule = schedule; });
+
 export function changePin(oldPin, newPin) {
   change(account => {
     if (account.pin !== oldPin) throw new Error('Your current code is wrong.');
