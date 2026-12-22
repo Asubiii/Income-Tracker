@@ -2,8 +2,8 @@
 // Google directly, with view-only access that lasts an hour. Only the days and times are
 // kept, on this phone.
 
-// From the Google Cloud console. It isn't a secret. While it's empty, the calendar is hidden.
-export const CLIENT_ID = '';
+// From the Google Cloud console. It isn't a secret. Without one, the calendar is hidden.
+export const CLIENT_ID = '125331493016-l87honga5le7kauafdlkgls2orsorn1b.apps.googleusercontent.com';
 
 const SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
 const API = 'https://www.googleapis.com/calendar/v3/';

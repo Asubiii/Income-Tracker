@@ -31,7 +31,7 @@ on the phone. To take access away, use https://myaccount.google.com/permissions.
 
 It needs a Google Cloud project with the Google Calendar API turned on and an OAuth client of
 type "Web application". Its redirect URI is the site's exact address, with the last slash.
-Put the client ID in `js/calendar.js`. While that's empty, the calendar option is hidden.
+The client ID is in `js/calendar.js`. Without one, the calendar option is hidden.
 
 ## Keeping your shifts
 

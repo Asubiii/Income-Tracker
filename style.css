@@ -59,7 +59,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .main, .link { display: grid; place-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
 .main { width: 100%; min-height: 48px; border-radius: 4px; background: var(--red-fill); color: var(--on-fill); }
 .main:disabled { opacity: 0.6; }
-.link { color: var(--red); }
+.link, a { color: var(--red); }
 :focus-visible, .main:focus-within, .link:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 h1:focus-visible { outline: none; }
 .hidden { position: absolute; width: 1px; height: 1px; opacity: 0; }

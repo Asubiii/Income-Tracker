@@ -625,7 +625,7 @@ function settingsScreen() {
       account = null;
       signInScreen();
     }),
-    small('Not made by or connected to KPOT.'));
+    small('Not made by or connected to KPOT. ', el('a', { href: 'privacy.html' }, 'Privacy')));
 }
 
 // Start ----------------------------------------------------------------------
