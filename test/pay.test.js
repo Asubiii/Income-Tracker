@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hoursBetween, shiftPay, paycheck, periodFor, periodDays, groupByPeriod } from '../js/pay.js';
+import { hoursBetween, shiftPay, paycheck, periodFor, periodDays, listPeriods } from '../js/pay.js';
 
 const shift = {
   date: '2026-12-09', kind: 'tipped', hours: 5, netSales: 50000,
@@ -39,9 +39,15 @@ test('pay periods run two weeks and end on Sunday', () => {
 });
 
 test('a finished period is upcoming until the Monday after payday', () => {
-  assert.equal(groupByPeriod([shift], '2026-12-20').current.shifts.length, 1);
-  assert.equal(groupByPeriod([shift], '2026-12-27').upcoming.length, 1);
-  assert.equal(groupByPeriod([shift], '2026-12-28').past.length, 1);
+  const stages = now => listPeriods([shift], now).map(p => [p.end, p.stage, p.shifts.length]);
+  assert.deepEqual(stages('2026-12-20'), [['2026-12-06', 'past', 0], ['2026-12-20', 'current', 1]]);
+  assert.deepEqual(stages('2026-12-27'), [['2026-12-20', 'upcoming', 1], ['2027-01-03', 'current', 0]]);
+  assert.deepEqual(stages('2026-12-28'), [['2026-12-20', 'past', 1], ['2027-01-03', 'current', 0]]);
+});
+
+test('periods run without gaps back to the first shift', () => {
+  assert.deepEqual(listPeriods([{ ...shift, date: '2026-11-10' }], '2026-12-22').map(p => p.end),
+    ['2026-11-22', '2026-12-06', '2026-12-20', '2027-01-03']);
 });
 
 test('the calendar marks saved days, past days without a shift, and days still to come', () => {

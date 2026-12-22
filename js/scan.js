@@ -71,14 +71,14 @@ function resize(source, width) {
 }
 
 export async function scanReceipt(file, onProgress) {
-  onProgress('Finding the receipt in your photo');
+  onProgress('Finding the receipt');
   const loading = getReader();
   loading.catch(() => {}); // reported by the await below
   const photo = await loadPixels(file);
   await paint();
   const flat = toCanvas(straighten(photo));
 
-  onProgress('Getting ready to read. The first time takes longer.');
+  onProgress('Getting ready. The first time takes longer.');
   let worker;
   try {
     worker = await loading;

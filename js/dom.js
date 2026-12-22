@@ -23,8 +23,3 @@ const format = options => date =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', ...options });
 export const shortDate = format({ month: 'short', day: 'numeric' });
 export const dayDate = format({ weekday: 'short', month: 'short', day: 'numeric' });
-
-export function clock(time) {
-  const [h, m] = time.split(':').map(Number);
-  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
-}

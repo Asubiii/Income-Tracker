@@ -1,7 +1,7 @@
 import * as store from './store.js';
-import { el, dollars, toCents, shortDate, dayDate, clock } from './dom.js';
+import { el, dollars, toCents, shortDate, dayDate } from './dom.js';
 import {
-  HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, groupByPeriod, periodDays,
+  HOURLY_WAGE, TIP_OUT_PERCENT, today, hoursBetween, shiftPay, paycheck, listPeriods, periodDays, periodFor,
 } from './pay.js';
 import { scanReceipt } from './scan.js';
 import { isUnreadable } from './parse.js';
@@ -9,11 +9,12 @@ import { isUnreadable } from './parse.js';
 const root = document.getElementById('app');
 let account = null;
 let receiptUrl = null;
+let viewing = null; // end date of the pay period on screen, or null for the current one
 const BACKUP_REMINDER = 4; // changes since the last backup
 
 function show(...content) {
   if (receiptUrl) { URL.revokeObjectURL(receiptUrl); receiptUrl = null; }
-  root.replaceChildren(...content.flat().filter(Boolean));
+  root.replaceChildren(...content.flat(Infinity).filter(Boolean));
   window.scrollTo(0, 0);
   const heading = root.querySelector('h1');
   if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
@@ -41,11 +42,21 @@ function submitting(form, work) {
   return form;
 }
 
-function field(label, input, note) {
-  return el('label', { className: 'field' }, el('span', { className: 'label' }, label), input,
-    note && el('span', { className: 'note' }, note));
+// The same top bar on every screen: a title, and at most one way out.
+function bar(title, action, onclick) {
+  return el('header', { className: 'bar' }, el('h1', {}, title),
+    action && el('button', { type: 'button', className: 'link', onclick }, action));
 }
 
+const card = (...content) => el('section', { className: 'card' }, content);
+const small = (...text) => el('p', { className: 'small' }, text);
+const link = (text, onclick) => el('button', { type: 'button', className: 'link', onclick }, text);
+
+function field(label, input) {
+  return el('label', { className: 'field' }, el('span', { className: 'label' }, label), input);
+}
+
+const amountInput = value => el('input', { type: 'text', inputMode: 'decimal', value });
 const pinInput = autocomplete => el('input', {
   type: 'password', inputMode: 'numeric', maxLength: 4, autocomplete, className: 'pin',
 });
@@ -74,12 +85,10 @@ function signInScreen(message) {
     open();
   });
   show(
-    el('header', { className: 'intro' },
-      el('h1', {}, 'Tip Tracker'),
-      el('p', {}, message || 'Snap your shift receipt and see what your next paycheck should be.')),
-    el('section', { className: 'slip' }, form),
-    el('button', { className: 'quiet', onclick: () => signUpScreen() }, 'First time here? Create an account'),
-    backupPicker('Moving from another phone? Load a backup', signUpScreen));
+    bar('Tip Tracker'),
+    message && el('p', { role: 'status' }, message),
+    card(form),
+    link('Create account', () => signUpScreen()));
 }
 
 // iPhones clear a website's saved data after a week without a visit, but not for
@@ -95,9 +104,8 @@ function signUpScreen(backup) {
   const pin = pinInput('new-password');
   const again = pinInput('new-password');
   const form = el('form', {},
-    field('Username', username, 'A nickname works. You don’t need your real name.'),
-    field('Pick a 4-digit code', pin, 'Don’t reuse your phone or bank code.'),
-    field('Type the code again', again),
+    field('Username', username),
+    el('div', { className: 'pair' }, field('4-digit code', pin), field('Repeat code', again)),
     el('button', { type: 'submit', className: 'main' }, 'Create account'));
   submitting(form, async () => {
     if (pin.value !== again.value) throw new Error('The two codes don’t match.');
@@ -105,27 +113,22 @@ function signUpScreen(backup) {
     open();
   });
   show(
-    el('header', { className: 'intro' }, el('h1', {}, 'Create your account'),
-      backup && el('p', {}, `Your backup has ${count(backup.shifts.length)}. Pick a code for this phone.`)),
-    needsHomeScreen() && el('section', { className: 'notice' },
-      el('h2', {}, 'On an iPhone, do this first'),
-      el('p', {}, 'Tap Share, then Add to Home Screen, and open Tip Tracker from there. Otherwise your iPhone can erase your shifts if you don’t open the site for a week.')),
-    el('section', { className: 'slip' }, form),
-    el('section', { className: 'facts' },
-      el('h2', {}, 'Good to know'),
-      el('ul', {},
-        el('li', {}, 'Your shifts are saved only in this browser on this phone. Nobody else gets a copy.'),
-        el('li', {}, 'Clearing your browser data or losing this phone erases them, so save a backup now and then.'),
-        el('li', {}, 'Nobody can look up or reset a forgotten code. You can start again from a backup.'),
-        el('li', {}, 'The code keeps nosy friends out. It isn’t strong protection, so keep your phone locked.'))),
-    el('button', { className: 'quiet', onclick: () => signInScreen() }, 'I already have an account'));
+    bar(backup ? 'Load backup' : 'Create account'),
+    backup && el('p', {}, `Your backup has ${count(backup.shifts.length)}. Pick a code for this phone.`),
+    card(form),
+    small(
+      needsHomeScreen() && 'On iPhone, first tap Share, then Add to Home Screen, and sign up from there, or Safari may erase your shifts. ',
+      'Shifts are saved only on this phone. Without a backup, they’re lost if you clear your browser or forget your code.'),
+    !backup && el('div', { className: 'links' },
+      store.hasAccounts() && link('Sign in', () => signInScreen()),
+      backupPicker('Load backup', 'link', signUpScreen)));
 }
 
 // Backups --------------------------------------------------------------------
 
 const count = n => (n === 1 ? '1 shift' : `${n} shifts`);
 
-function backupPicker(label, onLoaded) {
+function backupPicker(label, className, onLoaded) {
   const problem = el('p', { className: 'problem', role: 'alert' });
   const picker = el('input', { type: 'file', accept: '.json,application/json', className: 'hidden', onchange: async () => {
     const [file] = picker.files;
@@ -139,7 +142,7 @@ function backupPicker(label, onLoaded) {
     }
     picker.value = '';
   } });
-  return el('div', {}, el('label', { className: 'quiet button' }, picker, label), problem);
+  return [el('label', { className }, picker, label), problem];
 }
 
 // Phones get the share sheet, which offers Files, email and so on. Others download.
@@ -164,22 +167,22 @@ async function saveBackup() {
 }
 
 function backupButton(className) {
-  const status = el('p', { role: 'status' });
-  const button = el('button', { className, onclick: async () => {
+  const status = el('p', { className: 'small', role: 'status' });
+  const button = el('button', { type: 'button', className, onclick: async () => {
     try {
-      if (await saveBackup()) status.textContent = 'Backup saved. Keep the file somewhere other than this phone.';
+      if (await saveBackup()) status.textContent = 'Backup saved.';
     } catch (error) {
       if (error instanceof store.SignedOut) { expired(); return; }
       status.textContent = error.message;
     }
-  } }, 'Save a backup');
+  } }, 'Save backup');
   return [button, status];
 }
 
 // Home -----------------------------------------------------------------------
 
-function line(label, value, className) {
-  return el('div', { className: `line ${className || ''}` }, el('dt', {}, label), el('dd', {}, value));
+function line(label, value) {
+  return el('div', { className: 'line' }, el('dt', {}, label), el('dd', {}, value));
 }
 
 // Two rows of seven days: green when a shift is saved, red when a past day has none.
@@ -187,106 +190,90 @@ function calendar(period) {
   const says = { saved: 'shift saved', empty: 'no shift saved', ahead: 'not over yet' };
   const marks = { saved: '\u2713', empty: '\u2715', ahead: '' };
   return el('div', { className: 'calendar' },
-    el('div', { className: 'days' },
-      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(name =>
-        el('span', { className: 'weekday', 'aria-hidden': 'true' }, name)),
-      periodDays(period, today()).map(({ date, shifts, state }) => {
-        const content = [
-          el('span', {}, String(Number(date.slice(8)))),
-          el('span', { className: 'mark' }, marks[state]),
-        ];
-        const label = { className: `day ${state}`, 'aria-label': `${dayDate(date)}, ${says[state]}` };
-        return date > today() ? el('span', { ...label, role: 'img' }, content)
-          : el('button', { ...label, onclick: () => shiftScreen(shifts[0] || { date }) }, content);
-      })),
-    el('p', { className: 'key note' },
-      el('span', { className: 'saved' }, '\u2713'), ' Shift saved ',
-      el('span', { className: 'empty' }, '\u2715'), ' No shift saved'));
+    ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(name =>
+      el('span', { className: 'small', 'aria-hidden': 'true' }, name)),
+    periodDays(period, today()).map(({ date, shifts, state }) => {
+      const content = [
+        el('span', {}, String(Number(date.slice(8)))),
+        el('span', { className: 'mark' }, marks[state]),
+      ];
+      const label = { className: `day ${state}`, 'aria-label': `${dayDate(date)}, ${says[state]}` };
+      return date > today() ? el('span', { ...label, role: 'img' }, content)
+        : el('button', { ...label, type: 'button', onclick: () => shiftScreen(shifts[0] || { date }) }, content);
+    }));
 }
 
-function periodSlip(title, period, emptyText) {
+function details(period) {
   const sums = paycheck(period.shifts);
-  return el('section', { className: 'slip' },
-    el('h2', {}, title),
-    el('p', { className: 'dates' },
-      `${shortDate(period.start)} to ${shortDate(period.end)}, paid ${dayDate(period.payday)}`),
-    calendar(period),
-    period.shifts.length ? [
-      el('p', { className: 'total' }, dollars(sums.paycheck)),
-      el('dl', {},
-        line('Everything you earned', dollars(sums.total)),
-        line('Cash tips you already have', dollars(-sums.cashTips)),
-        line('Social Security (6.2%)', dollars(-sums.socialSecurity)),
-        line('Medicare (1.45%)', dollars(-sums.medicare)),
-        line('Estimated paycheck', dollars(sums.paycheck), 'sum')),
-      shiftList(period.shifts),
-    ] : el('p', { className: 'empty' }, emptyText));
+  return el('details', {}, el('summary', {}, 'Details'),
+    period.shifts.length > 0 && el('ul', { className: 'rows' }, period.shifts.map(shift =>
+      el('li', {}, el('button', { type: 'button', className: 'line', onclick: () => shiftScreen(shift) },
+        el('span', {}, dayDate(shift.date)), el('span', {}, dollars(shiftPay(shift).total)))))),
+    el('dl', { className: 'rows' },
+      line('Total earned', dollars(sums.total)),
+      line('Cash tips, already paid', dollars(-sums.cashTips)),
+      line('Social Security, 6.2%', dollars(-sums.socialSecurity)),
+      line('Medicare, 1.45%', dollars(-sums.medicare))),
+    small(`Uses ${dollars(HOURLY_WAGE)} an hour and a ${TIP_OUT_PERCENT}% tip-out. Income tax isn’t taken out.`));
 }
 
-function shiftList(shifts) {
-  return el('ul', { className: 'shifts' }, shifts.map(shift =>
-    el('li', {}, el('button', { onclick: () => shiftScreen(shift) },
-      el('span', {}, dayDate(shift.date)),
-      el('span', { className: 'note' }, shift.kind === 'training' ? 'Training' : `${shift.hours} hr`),
-      el('span', { className: 'amount' }, dollars(shiftPay(shift).total))))));
-}
+const STAGES = { current: 'Current paycheck', upcoming: 'Upcoming paycheck', past: 'Past paycheck' };
 
 function homeScreen() {
-  const { current, upcoming, past } = groupByPeriod(account.shifts, today());
+  const periods = listPeriods(account.shifts, today());
+  const found = periods.findIndex(p => p.end === viewing);
+  const index = found < 0 ? periods.length - 1 : found;
+  const period = periods[index];
+  const arrow = (step, symbol, label) => el('button', {
+    type: 'button', className: 'arrow', 'aria-label': label, disabled: !periods[index + step],
+    onclick: () => { viewing = periods[index + step].end; homeScreen(); },
+  }, symbol);
   show(
-    el('header', { className: 'bar' },
-      el('h1', {}, 'Tip Tracker'),
-      el('button', { className: 'quiet', onclick: settingsScreen }, account.username)),
-    photoPicker('Choose a receipt photo'),
-    el('p', { className: 'note' }, CAMERA_TIP),
-    el('button', { className: 'quiet', onclick: () => shiftScreen({}) }, 'Type a shift in instead'),
-    account.unsaved >= BACKUP_REMINDER && el('section', { className: 'notice' },
-      el('p', {}, 'You have changes that aren’t backed up. If you lose this phone, they’re gone.'),
-      backupButton('quiet')),
-    upcoming.map(p => periodSlip('Upcoming paycheck', p)),
-    periodSlip('Current pay period', current, 'No shifts yet. Add your first receipt and the estimate starts here.'),
-    past.length > 0 && el('section', { className: 'past' },
-      el('h2', {}, 'Past paychecks'),
-      past.map(p => el('details', {},
-        el('summary', {}, el('span', {}, `Paid ${shortDate(p.payday)}, ${p.payday.slice(0, 4)}`),
-          el('span', { className: 'amount' }, dollars(paycheck(p.shifts).paycheck))),
-        calendar(p), shiftList(p.shifts)))),
-    el('p', { className: 'note' },
-      `These are estimates, using ${dollars(HOURLY_WAGE)} an hour and a tip-out of ${TIP_OUT_PERCENT}% of your net sales. They leave out federal and state income tax and anything else your employer takes out. This site isn’t made by or connected to KPOT.`));
+    bar('Tip Tracker', 'Settings', settingsScreen),
+    card(
+      el('div', { className: 'period' },
+        arrow(-1, '\u2039', 'Earlier pay period'),
+        el('div', {},
+          el('h2', {}, STAGES[period.stage]),
+          small(`${shortDate(period.start)} – ${shortDate(period.end)}, paid ${shortDate(period.payday)}`)),
+        arrow(1, '\u203a', 'Later pay period')),
+      el('p', { className: 'figure' }, dollars(paycheck(period.shifts).paycheck)),
+      calendar(period),
+      details(period)),
+    photoPicker('Choose receipt photo'),
+    el('div', { className: 'links' },
+      link('Type it in', () => shiftScreen({})),
+      account.unsaved >= BACKUP_REMINDER && backupButton('link')));
 }
 
 // Scanning -------------------------------------------------------------------
 
 // Websites can't remove "Take Photo" from an iPhone's photo menu, and what it takes is
 // too soft to read. So the page says to use the Camera app.
-const CAMERA_TIP = 'Take the picture with your Camera app first, then pick it from your photo library. ' +
-  'Skip “Take Photo” if your phone offers it, because those come out too blurry to read.';
+const CAMERA_TIP = 'Take it in your Camera app first. “Take Photo” here comes out blurry.';
 
 function photoPicker(label) {
   const picker = el('input', { type: 'file', accept: 'image/*', className: 'hidden', onchange: () => {
     if (picker.files[0]) scanScreen(picker.files[0]);
   } });
-  return el('label', { className: 'main button' }, picker, label);
+  return el('div', { className: 'photo' }, el('label', { className: 'main' }, picker, label), small(CAMERA_TIP));
 }
 
 function unreadableScreen(scan) {
   show(
-    el('header', { className: 'intro' },
-      el('h1', {}, 'That photo is too blurry to read'),
-      el('p', {}, CAMERA_TIP),
-      el('p', {}, 'Lay the receipt flat in good light and get all of it in the picture.')),
+    bar('Photo too blurry', 'Cancel', homeScreen),
+    el('p', {}, 'Lay the receipt flat in good light and get all of it in the picture.'),
     photoPicker('Choose another photo'),
-    el('button', { className: 'quiet', onclick: () => shiftScreen({}, scan) }, 'Fill in the numbers myself'),
-    el('button', { className: 'quiet', onclick: homeScreen }, 'Go back'));
+    link('Type it in', () => shiftScreen({}, scan)));
 }
 
 async function scanScreen(file) {
   const status = el('p', { role: 'status' }, 'Opening your photo');
   let cancelled = false;
   show(
-    el('header', { className: 'intro' }, el('h1', {}, 'Reading your receipt'), status),
-    el('div', { className: 'progress' }),
-    el('button', { className: 'quiet', onclick: () => { cancelled = true; homeScreen(); } }, 'Cancel'));
+    bar('Reading receipt', 'Cancel', () => { cancelled = true; homeScreen(); }),
+    status,
+    el('div', { className: 'progress' }));
   try {
     const scan = await scanReceipt(file, text => { status.textContent = text; });
     if (cancelled) return;
@@ -295,7 +282,7 @@ async function scanScreen(file) {
   } catch (error) {
     if (cancelled) return;
     console.error(error);
-    shiftScreen({}, null, `${error.message} You can type the shift in below.`);
+    shiftScreen({}, null, error.message);
   }
 }
 
@@ -311,11 +298,11 @@ function shiftScreen(shift, scan, message) {
     date: el('input', { type: 'date', max: today(), value: (scan ? scan.date.value : shift.date) || '' }),
     start: el('input', { type: 'time', value: (scan ? scan.times.start : shift.start) || '' }),
     end: el('input', { type: 'time', value: (scan ? scan.times.end : shift.end) || '' }),
-    hours: el('input', { type: 'text', inputMode: 'decimal', value: shift.hours ?? '' }),
-    netSales: el('input', { type: 'text', inputMode: 'decimal', value: money(from('netSales', scan?.netSales)) }),
-    cardTips: el('input', { type: 'text', inputMode: 'decimal', value: money(from('cardTips', scan?.cardTips)) }),
-    cashTips: el('input', { type: 'text', inputMode: 'decimal', value: money(from('cashTips', scan?.cashTips)) }),
-    wage: el('input', { type: 'text', inputMode: 'decimal', value: wasTraining ? money(shift.wage) : '' }),
+    hours: amountInput(shift.hours ?? ''),
+    netSales: amountInput(money(from('netSales', scan?.netSales))),
+    cardTips: amountInput(money(from('cardTips', scan?.cardTips))),
+    cashTips: amountInput(money(from('cashTips', scan?.cashTips))),
+    wage: amountInput(wasTraining ? money(shift.wage) : ''),
   };
   const training = el('input', { type: 'checkbox', checked: wasTraining });
 
@@ -324,25 +311,22 @@ function shiftScreen(shift, scan, message) {
     date: scan.date.sure, start: scan.times.sure, end: scan.times.sure,
     netSales: scan.netSales.sure, cardTips: scan.cardTips.sure, cashTips: scan.cashTips.sure,
   } : {};
-  const row = (name, label, note) => {
-    const node = field(label, inputs[name], note);
+  const row = (name, label) => {
+    const node = field(label, inputs[name]);
     if (checks[name] === false) {
-      const flag = el('span', { className: 'flag' },
-        inputs[name].value ? 'Not sure about this one. Check it.' : 'Couldn’t read this. Fill it in.');
+      const flag = el('span', { className: 'flag' }, 'Check');
       node.classList.add('check');
-      node.append(flag);
+      node.firstChild.append(flag);
       inputs[name].addEventListener('input', () => { node.classList.remove('check'); flag.remove(); }, { once: true });
     }
     return node;
   };
 
   const tipped = el('div', { className: 'group' },
-    row('netSales', 'Total net sales ($)'),
-    row('cardTips', 'Card tips ($)', 'Tips plus gratuity under Total Credit Payments.'),
-    row('cashTips', 'Cash tips ($)', 'Tips under Total Cash Payments. Enter 0 if there were none.'));
-  const trainingWage = el('div', { className: 'group' },
-    row('wage', 'Training pay per hour ($)'));
-  const preview = el('p', { className: 'result', role: 'status' });
+    row('netSales', 'Total net sales'),
+    el('div', { className: 'pair' }, row('cardTips', 'Card tips + gratuity'), row('cashTips', 'Cash tips')));
+  const trainingWage = row('wage', 'Pay per hour');
+  const total = el('output', { className: 'total' });
 
   function read() {
     const isTraining = training.checked;
@@ -376,11 +360,13 @@ function shiftScreen(shift, scan, message) {
     tipped.hidden = training.checked;
     trainingWage.hidden = !training.checked;
     const s = read();
-    if (problemWith(s)) { preview.textContent = ''; return; }
+    if (problemWith(s)) { total.replaceChildren(); return; }
     const pay = shiftPay(s);
-    preview.textContent = s.kind === 'training'
-      ? `${s.hours} hours at ${dollars(s.wage)} makes ${dollars(pay.total)}.`
-      : `${dollars(pay.tips)} tips, minus ${dollars(pay.tipOut)} tip-out (${TIP_OUT_PERCENT}% of net sales), plus ${dollars(pay.wages)} wages (${s.hours} hours at ${dollars(HOURLY_WAGE)}) makes ${dollars(pay.total)}.`;
+    const wage = dollars(s.kind === 'training' ? s.wage : HOURLY_WAGE);
+    total.replaceChildren(
+      el('span', { className: 'line' }, el('strong', {}, 'Shift total'), el('strong', {}, dollars(pay.total))),
+      el('span', { className: 'small' }, s.kind === 'training' ? `${s.hours} hours at ${wage}`
+        : `${dollars(pay.tips)} tips − ${dollars(pay.tipOut)} tip-out (${TIP_OUT_PERCENT}%) + ${dollars(pay.wages)} wages (${wage}/hr)`));
   }
   const fillHours = () => {
     const hours = hoursBetween(inputs.start.value, inputs.end.value);
@@ -391,12 +377,11 @@ function shiftScreen(shift, scan, message) {
   inputs.end.addEventListener('input', fillHours);
 
   const form = el('form', { oninput: update },
-    el('div', { className: 'group' },
-      row('date', 'Date'),
-      el('div', { className: 'pair' }, row('start', 'Start'), row('end', 'End')),
-      row('hours', 'Hours', 'Worked out from the times. Change it if you took an unpaid break.')),
-    el('label', { className: 'tick' }, training, 'Training shift, paid by the hour with no tips'),
-    tipped, trainingWage, preview,
+    el('div', { className: 'pair' }, row('date', 'Date'), row('hours', 'Hours')),
+    el('div', { className: 'pair' }, row('start', 'Start'), row('end', 'End')),
+    tipped, trainingWage,
+    el('label', { className: 'tick' }, training, 'Training shift'),
+    total,
     el('button', { type: 'submit', className: 'main' }, editing ? 'Save changes' : 'Save shift'));
 
   let repeatAllowed = false;
@@ -411,12 +396,13 @@ function shiftScreen(shift, scan, message) {
     }
     store.saveShift(s);
     refresh();
+    viewing = periodFor(s.date).end;
     homeScreen();
   });
 
   let removing = false;
-  const remove = editing && el('button', { className: 'quiet danger', onclick: async () => {
-    if (!removing) { removing = true; remove.textContent = 'Tap again to delete this shift'; return; }
+  const remove = editing && el('button', { type: 'button', className: 'link', onclick: async () => {
+    if (!removing) { removing = true; remove.textContent = 'Tap again to delete'; return; }
     remove.disabled = true;
     try {
       store.deleteShift(shift.id);
@@ -427,26 +413,20 @@ function shiftScreen(shift, scan, message) {
       remove.disabled = false;
       remove.textContent = error.message;
     }
-  } }, 'Delete this shift');
+  } }, 'Delete shift');
 
   const unsure = Object.values(checks).some(sure => !sure);
-  let intro = message || '';
-  if (scan) {
-    intro = unsure ? 'Fix the marked fields and compare the rest with your receipt.'
-      : 'Everything adds up. Give it a quick look before saving.';
-  }
   const image = scan && scan.image && URL.createObjectURL(scan.image);
   show(
-    el('header', { className: 'intro' },
-      el('h1', {}, editing ? 'Edit shift' : scan ? 'Check your shift' : 'Add a shift'),
-      intro && el('p', {}, intro),
-      scan && scan.otherTips > 0 && el('p', {},
-        `This receipt also shows ${dollars(scan.otherTips)} in tips under Total Other Payments. Add it to card tips if it’s paid to you.`)),
-    image && el('details', { className: 'receipt' }, el('summary', {}, 'See your receipt'),
+    bar(editing ? 'Edit shift' : scan ? 'Check shift' : 'Add shift', 'Cancel', homeScreen),
+    message && el('p', { role: 'alert' }, message),
+    scan && el('p', {}, unsure ? 'Compare the yellow boxes with your receipt.' : 'Compare these with your receipt.'),
+    scan && scan.otherTips > 0 && el('p', {},
+      `The receipt also shows ${dollars(scan.otherTips)} in other tips. Add it to card tips if it’s paid to you.`),
+    image && el('details', { className: 'card' }, el('summary', {}, 'Show receipt'),
       el('img', { src: image, alt: 'Your receipt, straightened' })),
-    el('section', { className: 'slip' }, form),
-    remove,
-    el('button', { className: 'quiet', onclick: homeScreen }, 'Go back without saving'));
+    card(form),
+    remove);
   receiptUrl = image || null;
   update();
 }
@@ -457,7 +437,7 @@ function settingsScreen() {
   const oldPin = pinInput('current-password');
   const newPin = pinInput('new-password');
   const pinForm = el('form', {},
-    field('Current code', oldPin), field('New 4-digit code', newPin),
+    el('div', { className: 'pair' }, field('Current code', oldPin), field('New code', newPin)),
     el('button', { type: 'submit', className: 'main' }, 'Change code'));
   submitting(pinForm, async () => {
     store.changePin(oldPin.value, newPin.value);
@@ -466,9 +446,9 @@ function settingsScreen() {
 
   const deletePin = pinInput('current-password');
   const deleteForm = el('form', {},
-    el('p', {}, 'This erases your account and every shift in it from this phone. It can’t be undone.'),
-    field('Your code', deletePin),
-    el('button', { type: 'submit', className: 'main' }, 'Delete my account'));
+    small('This erases every shift on this account. It can’t be undone.'),
+    field('4-digit code', deletePin),
+    el('button', { type: 'submit', className: 'main' }, 'Delete account'));
   submitting(deleteForm, async () => {
     store.deleteAccount(deletePin.value);
     account = null;
@@ -476,39 +456,41 @@ function settingsScreen() {
   });
 
   show(
-    el('header', { className: 'bar' }, el('h1', {}, 'Settings'),
-      el('button', { className: 'quiet', onclick: homeScreen }, 'Back')),
-    el('section', { className: 'slip' }, el('h2', {}, 'Backup'),
-      el('p', { className: 'note' }, 'Your shifts are only on this phone. A backup file lets you move them to another one. Anyone who has the file can read it.'),
+    bar('Settings', 'Done', homeScreen),
+    card(el('h2', {}, 'Backup'),
+      small('Shifts are only on this phone. Use a backup file to move them to another one. Anyone with the file can read it.'),
       backupButton('main'),
-      backupPicker('Load a backup into this account', backup => {
+      backupPicker('Load backup', 'link', backup => {
         store.mergeBackup(backup);
         refresh();
         homeScreen();
       })),
-    el('details', {}, el('summary', {}, 'Change my code'), pinForm),
-    el('details', {}, el('summary', {}, 'Delete my account'), deleteForm),
-    el('button', { className: 'quiet', onclick: () => {
+    el('details', { className: 'card' }, el('summary', {}, 'Change code'), pinForm),
+    el('details', { className: 'card' }, el('summary', {}, 'Delete account'), deleteForm),
+    link(`Sign out ${account.username}`, () => {
       store.signOut();
       account = null;
-      signInScreen('You’re signed out.');
-    } }, 'Sign out'));
+      signInScreen();
+    }),
+    small('Not made by or connected to KPOT.'));
 }
 
 // Start ----------------------------------------------------------------------
 
 function open() {
+  viewing = null;
   refresh();
   homeScreen();
 }
 
 function begin() {
-  if (!store.isSignedIn()) return signInScreen();
   try {
-    open();
+    if (store.isSignedIn()) open();
+    else if (store.hasAccounts()) signInScreen();
+    else signUpScreen();
   } catch (error) {
     if (error instanceof store.SignedOut) return expired();
-    show(el('h1', {}, 'Tip Tracker'), el('p', { role: 'alert' }, error.message));
+    show(bar('Tip Tracker'), el('p', { role: 'alert' }, error.message));
   }
 }
 

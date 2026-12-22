@@ -48,6 +48,7 @@ function openAccount(key, username) {
 }
 
 export const isSignedIn = () => Boolean(sessionStorage.getItem(OPEN));
+export const hasAccounts = () => Object.keys(readAll()).length > 0;
 export const lastUser = () => localStorage.getItem(LAST_USER) || '';
 export const signOut = () => sessionStorage.removeItem(OPEN);
 

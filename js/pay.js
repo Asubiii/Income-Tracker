@@ -75,21 +75,21 @@ export function paycheck(shifts) {
   };
 }
 
-// Groups shifts into the period being worked, the one about to be paid, and the rest.
-export function groupByPeriod(shifts, now) {
-  const groups = new Map();
-  const add = period => {
-    if (!groups.has(period.end)) groups.set(period.end, { ...period, shifts: [] });
-    return groups.get(period.end);
-  };
-  const current = add(periodFor(now));
-  [...shifts].sort((a, b) => b.date.localeCompare(a.date) || (b.start || '').localeCompare(a.start || ''))
-    .forEach(shift => add(periodFor(shift.date)).shifts.push(shift));
-  const ended = [...groups.values()].filter(g => g.end < current.end)
-    .sort((a, b) => b.end.localeCompare(a.end));
-  return {
-    current,
-    upcoming: ended.filter(g => now < g.pastFrom),
-    past: ended.filter(g => now >= g.pastFrom),
-  };
+// Every pay period from the first saved shift to the one being worked, oldest first.
+// The one before the current period is always there, so a late receipt has a place.
+export function listPeriods(shifts, now) {
+  const last = toDay(periodFor(now).end);
+  const first = shifts.reduce((end, shift) => Math.min(end, toDay(periodFor(shift.date).end)), last - PERIOD_DAYS);
+  const newestFirst = [...shifts].sort((a, b) =>
+    b.date.localeCompare(a.date) || (b.start || '').localeCompare(a.start || ''));
+  const periods = [];
+  for (let end = first; end <= last; end += PERIOD_DAYS) {
+    const period = periodFor(toDate(end));
+    const stage = end === last ? 'current' : now < period.pastFrom ? 'upcoming' : 'past';
+    periods.push({
+      ...period, stage,
+      shifts: newestFirst.filter(s => s.date >= period.start && s.date <= period.end),
+    });
+  }
+  return periods;
 }
