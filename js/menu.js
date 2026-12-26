@@ -40,15 +40,3 @@ export function dotsMenu(label, ...content) {
   }
   return node;
 }
-
-// A row with an on/off switch. The thumb squashes as it moves, but not when first shown.
-export function switchRow(label, value, checked, onchange) {
-  const input = el('input', {
-    type: 'checkbox', className: 'switch', checked, onchange: () => {
-      input.classList.add('moved');
-      onchange(input.checked);
-    },
-  });
-  input.setAttribute('role', 'switch');
-  return el('label', { className: 'line choice' }, el('span', {}, label), value, input);
-}

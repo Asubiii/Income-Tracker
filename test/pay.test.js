@@ -24,39 +24,30 @@ test('a small paycheck has payroll tax but no income tax', () => {
   const { earned, amounts, paycheck: left } = paycheck([shift], '2026-12-25');
   assert.equal(earned, 11500);
   assert.deepEqual(amounts, {
-    tipOut: 3000, socialSecurity: 527, medicare: 123, maryland: 0, county: 0, federal: 0, cashTips: 500,
+    tipOut: 3000, socialSecurity: 527, medicare: 123, maryland: 0, federal: 0, cashTips: 500,
   });
   assert.equal(left, 7350);
 });
 
-// $1,000 after tip-out: $26,000 a year, so $19,400 is taxed by Maryland and $9,900 federally.
+// $1,000 after tip-out: $26,000 a year, so $22,600 is taxed by Maryland and $9,900 federally.
 const busy = { ...shift, netSales: 500000, cardTips: 120000, cashTips: 8000 };
 
 test('income tax follows the yearly tables', () => {
   const { amounts, paycheck: left } = paycheck([busy], '2026-12-25');
   assert.deepEqual(amounts, {
-    tipOut: 30000, socialSecurity: 6200, medicare: 1450, maryland: 3544, county: 2388, federal: 3808, cashTips: 8000,
+    tipOut: 30000, socialSecurity: 6200, medicare: 1450, maryland: 4129, federal: 3800, cashTips: 8000,
   });
-  assert.equal(left, 130000 - 30000 - 6200 - 1450 - 3544 - 2388 - 3808 - 8000);
+  assert.equal(left, 130000 - 30000 - 6200 - 1450 - 4129 - 3800 - 8000);
 });
 
 test('a payday in 2027 uses the 2027 rates', () => {
   const { amounts } = paycheck([busy], '2027-01-08');
-  assert.equal(amounts.county, 2015);
-  assert.equal(amounts.federal, 3615);
+  assert.equal(amounts.federal, 3600);
 });
 
 test('a second bracket only applies to the pay above the first', () => {
   const { amounts } = paycheck([{ ...shift, kind: 'training', hours: 187.5 }], '2027-01-08');
-  assert.equal(amounts.county, Math.round((5000000 * 0.027 + (7800000 - 660000 - 5000000) * 0.03) / 26));
-});
-
-test('turning deductions on and off changes the paycheck', () => {
-  const all = paycheck([busy], '2026-12-25').paycheck;
-  assert.equal(paycheck([busy], '2026-12-25', { federal: false }).paycheck, all + 3808);
-  assert.equal(paycheck([busy], '2026-12-25', { cashTips: false }).paycheck, all + 8000);
-  const none = { tipOut: false, socialSecurity: false, medicare: false, maryland: false, county: false, federal: false, cashTips: false };
-  assert.equal(paycheck([busy], '2026-12-25', none).paycheck, 130000);
+  assert.equal(amounts.federal, Math.round((1280000 * 0.10 + 3922500 * 0.12 + (7800000 - 1660000 - 5202500) * 0.22) / 2600) * 100);
 });
 
 test('hours can run past midnight', () => {

@@ -101,9 +101,9 @@ export const deleteShift = id => change(account => {
 // Work days from Google Calendar, or null to forget them. Not part of backups.
 export const saveSchedule = schedule => change(account => { account.schedule = schedule; });
 
-// Which deductions come out of the paycheck, like { federal: false }.
-export const saveChoice = (name, on) => change(account => {
-  account.choices = { ...account.choices, [name]: on };
+// Answers on the tax refund screen for one year. Not part of backups.
+export const saveRefund = (year, answers) => change(account => {
+  account.refund = { ...account.refund, [year]: answers };
 });
 
 export function changePin(oldPin, newPin) {
