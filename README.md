@@ -17,11 +17,14 @@ check the numbers, and see an estimated paycheck for each pay period.
 - The hourly wage is $4.00 and the tip-out is 6%, the same for everyone. Training shifts
   are $16.00 an hour with no tips. All of these are at the top of `js/pay.js`.
 - Card tips include the gratuity under Total Credit Payments.
-- Estimated paycheck = everything earned, minus the deductions turned on in the ⋮ menu: tip-out,
-  Social Security (6.2%), Medicare (1.45%), Maryland tax, Montgomery County tax, federal tax
-  and cash tips already received. They all start turned on.
+- Estimated paycheck = everything earned, minus what KPOT takes out: tip-out, Social Security (6.2%),
+  Medicare (1.45%), Maryland tax, federal tax (to the whole dollar) and cash tips already
+  received. Maryland tax has no exemptions and no county tax.
 - Tax rates are in `js/pay.js`, by the year of the payday. They need a check every January.
   Sources: IRS Publication 15-T, the Comptroller of Maryland and Montgomery County Resolution 20-1121.
+- Tax refund, in the ⋮ menu, compares what the year's checks withheld with the tax owed on a
+  federal and a Maryland return, including county tax and the federal deduction for tips. The
+  rules are in `js/refund.js` and also need a check every January.
 - Pay periods are two weeks, end on a Sunday, and pay the Friday after. The dates are at
   the top of `js/pay.js`.
 

@@ -1,14 +1,15 @@
 import * as store from './store.js';
 import { el, dollars, toCents, shortDate, dayDate } from './dom.js';
 import {
-  HOURLY_WAGE, TIP_OUT_PERCENT, TRAINING_WAGE, TRAINING_HOURS, today, hoursBetween, shiftPay, paycheck, listPeriods, periodDays, periodFor,
+  HOURLY_WAGE, TIP_OUT_PERCENT, TRAINING_WAGE, TRAINING_HOURS, today, hoursBetween, shiftPay, paycheck, listPeriods, periodDays, periodFor, taxesFor,
 } from './pay.js';
 import { scanReceipt } from './scan.js';
 import { isComplete, isUnreadable } from './parse.js';
 import * as calendar from './calendar.js';
 import { emptyCanvases, scanViewer } from './viewer.js';
 import { stayUpdated } from './update.js';
-import { dotsMenu, switchRow } from './menu.js';
+import { dotsMenu } from './menu.js';
+import { MOST_PAY, refundYears, yearTotals, refund } from './refund.js';
 
 const root = document.getElementById('app');
 let account = null;
@@ -216,54 +217,21 @@ const DEDUCTION_NAMES = {
   socialSecurity: 'Social Security',
   medicare: 'Medicare',
   maryland: 'Maryland tax',
-  county: 'County tax',
   federal: 'Federal tax',
   cashTips: 'Cash tips',
 };
 const deductionNames = Object.entries(DEDUCTION_NAMES);
-const estimate = period => paycheck(period.shifts, period.payday, account.choices);
+const estimate = period => paycheck(period.shifts, period.payday);
 
 function details(period) {
-  const { earned, amounts, taken } = estimate(period);
+  const { earned, amounts } = estimate(period);
   return el('details', {}, el('summary', {}, 'Details'),
     period.shifts.length > 0 && el('ul', { className: 'rows' }, period.shifts.map(shift =>
       el('li', {}, el('button', { type: 'button', className: 'line', onclick: () => shiftScreen(shift) },
         el('span', {}, dayDate(shift.date)), el('span', {}, dollars(shiftPay(shift).tips + shiftPay(shift).wages)))))),
     el('dl', { className: 'rows' },
       line('Total earned', dollars(earned)),
-      deductionNames.filter(([name]) => taken.includes(name)).map(([name, label]) => line(label, dollars(-amounts[name])))));
-}
-
-// The paycheck figure, its details and the menu's switches, which all change together.
-function paycheckParts(period) {
-  const figure = el('p', { className: 'figure' });
-  const menuFigure = el('strong', { role: 'status' });
-  const values = Object.fromEntries(deductionNames.map(([name]) => [name, el('span', { className: 'small' })]));
-  let breakdown = details(period);
-
-  function update() {
-    const sums = estimate(period);
-    figure.textContent = menuFigure.textContent = dollars(sums.paycheck);
-    deductionNames.forEach(([name]) => { values[name].textContent = dollars(-sums.amounts[name]); });
-    const next = details(period);
-    next.open = breakdown.open;
-    breakdown.replaceWith(next);
-    breakdown = next;
-  }
-  const switches = deductionNames.map(([name, label]) =>
-    switchRow(label, values[name], estimate(period).taken.includes(name), on => {
-      try {
-        store.saveChoice(name, on);
-      } catch (error) {
-        if (error instanceof store.SignedOut) return expired();
-        throw error;
-      }
-      refresh();
-      update();
-    }));
-  const wrapper = el('div', {}, breakdown);
-  update();
-  return { figure, breakdown: wrapper, switches: [el('p', { className: 'line sum' }, 'Paycheck', menuFigure), switches] };
+      deductionNames.map(([name, label]) => line(label, dollars(-amounts[name])))));
 }
 
 // The fine print. It sits below the first screenful, so it's only seen by scrolling down.
@@ -273,8 +241,8 @@ function about() {
     el('h2', {}, 'About'),
     part('Receipt photos', CAMERA_TIP),
     part('Shift total', `Card tips, gratuity and cash tips, minus a ${TIP_OUT_PERCENT}% tip-out on total net sales, plus ${dollars(HOURLY_WAGE)} an hour. Training shifts are ${dollars(TRAINING_WAGE)} an hour.`),
-    part('Paycheck', 'An estimate: everything you earned, minus what’s turned on in the \u22ee menu. Cash tips come out because you already have them. Social Security is 6.2% and Medicare is 1.45%.'),
-    part('Income tax', 'Maryland tax is 4.75%, after the standard deduction and one exemption. County tax is for people who live in Montgomery County: 3.2%, or 2.7% to 3.3% for paydays from January 2027. Federal tax assumes you’re single with nothing extra on your W-4. Many tips can be deducted from it when you file, so turn it off if KPOT doesn’t take it out of your checks.'),
+    part('Paycheck', 'An estimate: everything you earned, minus tip-out, taxes and cash tips. Cash tips come out because you already have them. Social Security is 6.2% and Medicare is 1.45%.'),
+    part('Income tax', 'Maryland tax is 4.75% after the standard deduction, with no exemptions. Federal tax assumes you’re single with nothing extra on your W-4. County tax isn’t taken out of checks, but you may owe it when you file. Tax refund in the \u22ee menu counts it.'),
     part('Calendar', `Green days have a saved shift and red days are missing one. ${account.schedule
       ? 'Days off stay gray, going by your 7shifts calendar.' : 'Days off are red too.'}`),
     part('Pay periods', 'Two weeks ending on a Sunday, paid the following Friday.'));
@@ -299,10 +267,8 @@ function homeScreen() {
     type: 'button', className: 'arrow', 'aria-label': label, disabled: !periods[index + step],
     onclick: () => { viewing = periods[index + step].end; homeScreen(); },
   }, symbol);
-  const parts = paycheckParts(period);
   const menu = dotsMenu('Menu',
-    parts.switches,
-    el('hr', {}),
+    menuItem('Tax refund', () => refundScreen()),
     menuItem('Type in a shift', () => shiftScreen({})),
     calendar.isAvailable() && menuItem(account.schedule ? 'Update calendar' : 'Connect calendar', calendar.connect),
     menuItem('Settings', settingsScreen),
@@ -316,13 +282,111 @@ function homeScreen() {
           el('h2', {}, STAGES[period.stage]),
           small(`${shortDate(period.start)} – ${shortDate(period.end)}, paid ${shortDate(period.payday)}`)),
         arrow(1, '\u203a', 'Later pay period')),
-      parts.figure,
+      el('p', { className: 'figure' }, dollars(estimate(period).paycheck)),
       dayGrid(period),
-      parts.breakdown),
+      details(period)),
     photoPicker('Choose receipt photos'),
     account.unsaved >= BACKUP_REMINDER && el('div', { className: 'links' }, backupButton('link'))),
   about());
   idle = true;
+}
+
+// Tax refund -----------------------------------------------------------------
+
+// Opens on last year until the April 15 deadline, when there is one to file.
+function refundScreen(chosen) {
+  const now = today();
+  const periods = listPeriods(account.shifts, now);
+  const years = refundYears(periods, now);
+  if (!years.length) {
+    show(bar('Tax refund', 'Done', homeScreen),
+      el('p', {}, 'Your estimate shows up here once a pay period with saved shifts is over.'));
+    return;
+  }
+  const thisYear = Number(now.slice(0, 4));
+  const filing = thisYear - (now.slice(5) <= '04-15' ? 1 : 0);
+  const year = chosen || (years.includes(filing) ? filing : years.at(-1));
+  const index = years.indexOf(year);
+  const arrow = (step, symbol, label) => el('button', {
+    type: 'button', className: 'arrow', 'aria-label': label, disabled: !years[index + step],
+    onclick: () => refundScreen(years[index + step]),
+  }, symbol);
+  const { checks, left, soFar, full } = yearTotals(periods, year, now);
+  const saved = account.refund?.[year] || {};
+
+  const verdict = el('h3', {});
+  const figure = el('p', { className: 'figure' });
+  const note = el('p', { className: 'small' });
+  const rows = el('div', { className: 'group' });
+  const problem = el('p', { className: 'problem', role: 'alert' });
+  const result = n => (n < 0 ? 'owed' : 'refund');
+
+  function update(answers) {
+    const r = refund(year, full, answers);
+    const stopped = refund(year, soFar, answers);
+    const tooMuch = r.pay > MOST_PAY;
+    verdict.textContent = tooMuch ? '' : r.total < 0 ? 'You may owe' : 'Estimated refund';
+    figure.textContent = tooMuch ? '' : dollars(Math.abs(r.total));
+    note.textContent = tooMuch ? 'This estimate only works for pay up to $100,000 a year.'
+      : left ? `If your ${left} remaining ${year} paychecks are like your ${checks === 1 ? 'first one' : `first ${checks}`}.` : '';
+    rows.replaceChildren(...(tooMuch ? [] : [
+      el('dl', { className: 'rows' },
+        line(`Federal ${result(r.federal)}`, dollars(Math.abs(r.federal))),
+        line(`Maryland ${result(r.maryland)}`, dollars(Math.abs(r.maryland))),
+        left > 0 && line(`If you stopped now, ${result(stopped.total)}`, dollars(Math.abs(stopped.total)))),
+      el('details', {}, el('summary', {}, 'Details'), el('dl', { className: 'rows' },
+        line('Taxable pay', dollars(r.pay)),
+        line('Tips deducted from federal', dollars(r.tipDeduction)),
+        line('Federal withheld', dollars(r.federalWithheld)),
+        line('Federal tax', dollars(-r.federalOwed)),
+        line('Maryland withheld', dollars(r.marylandWithheld)),
+        line('Maryland tax', dollars(-r.stateOwed)),
+        line('County tax', dollars(-r.countyOwed)))),
+    ]));
+  }
+
+  const money = cents => (cents ? (cents / 100).toFixed(2) : '');
+  const dependent = el('select', {}, el('option', { value: '' }, 'No'), el('option', { value: 'yes' }, 'Yes'));
+  dependent.value = saved.dependent ? 'yes' : '';
+  const other = Object.fromEntries(['pay', 'federal', 'maryland'].map(name =>
+    [name, amountInput(money(saved.other?.[name]))]));
+  function answer() {
+    const amounts = Object.entries(other).map(([name, input]) => [name, input.value.trim() ? toCents(input.value) : 0]);
+    problem.textContent = amounts.some(([, n]) => n === null) ? 'Enter dollar amounts, or leave them empty.' : '';
+    if (problem.textContent) return;
+    const answers = { dependent: dependent.value === 'yes', other: Object.fromEntries(amounts) };
+    try {
+      store.saveRefund(year, answers);
+      refresh();
+      update(answers);
+    } catch (error) {
+      if (error instanceof store.SignedOut) { expired(); return; }
+      problem.textContent = error.message;
+    }
+  }
+
+  const part = (title, text) => [el('h3', {}, title), small(text)];
+  show(bar('Tax refund', 'Done', homeScreen),
+    card(
+      el('div', { className: 'period' },
+        arrow(-1, '\u2039', 'Earlier year'),
+        el('div', {}, el('h2', {}, String(year)), small(checks === 1 ? '1 paycheck' : `${checks} paychecks`)),
+        arrow(1, '\u203a', 'Later year')),
+      el('div', { className: 'verdict', role: 'status' }, verdict, figure, note),
+      rows),
+    el('form', { oninput: answer, onsubmit: event => event.preventDefault() },
+      field('Can someone claim you as a dependent?', dependent),
+      el('details', { className: 'card', open: Boolean(saved.other?.pay) }, el('summary', {}, `Other jobs in ${year}`), el('div', { className: 'group' },
+        field('Total pay before taxes', other.pay),
+        el('div', { className: 'pair' }, field('Federal withheld', other.federal), field('Maryland withheld', other.maryland)))),
+      problem),
+    el('footer', { className: 'about' },
+      el('h2', {}, 'About'),
+      part('What it assumes', 'You’re single, live in Montgomery County all year and take the standard deduction. It uses your saved shifts, so go by your W-2 when you file.'),
+      part('Tips', 'Tips you keep, up to $25,000, come off your federal pay through 2028. Gratuity added automatically, like for a large party, doesn’t count, but it’s included here because receipts don’t say which is which. Maryland taxes all tips.'),
+      part('Maryland', `Below about ${dollars(taxesFor(year).federalUntaxed).replace('.00', '')} for the year you owe nothing and get back everything withheld. At or above it you owe state and county tax, and checks don’t take out county tax.`),
+      part('Not counted', 'Social Security and Medicare don’t come back. Credits, like the one for low earners 25 to 64, could make your refund bigger.')));
+  update(saved);
 }
 
 // Google Calendar ------------------------------------------------------------
@@ -660,7 +724,7 @@ function shiftScreen(shift, scan, message, leave = homeScreen) {
 function resetScreen() {
   const shifts = account.shifts.length;
   const form = el('form', {},
-    el('p', {}, `This erases ${shifts ? `your ${count(shifts)}, ` : ''}your connected calendar and your menu choices from this phone. It can’t be undone.`),
+    el('p', {}, `This erases ${shifts ? `your ${count(shifts)}, ` : ''}your connected calendar and your tax refund answers from this phone. It can’t be undone.`),
     small('Your username and code stay the same.'),
     shifts > 0 && backupButton('link'),
     el('button', { type: 'submit', className: 'main' }, 'Erase everything'));

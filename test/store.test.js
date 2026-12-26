@@ -74,7 +74,7 @@ test('changing the code and deleting the account need the current code', () => {
 test('a reset erases the data and keeps the account', () => {
   store.signUp('robin', '5830');
   store.saveShift(shift);
-  store.saveChoice('federal', false);
+  store.saveRefund(2026, { dependent: true, other: {} });
   store.saveSchedule({ updated: '2026-03-03', from: '2026-03-01', to: '2026-03-14', days: [] });
   store.reset();
   assert.deepEqual(store.load(), { username: 'robin', pin: '5830', shifts: [], unsaved: 0 });
